@@ -28,7 +28,7 @@ export const FEEDBACK_REPO = 'bmcreations/agent-team';
 export const FEEDBACK_LABEL = 'harness-feedback';
 export const PAYLOAD_VERSION = 1;
 // Kinds that may leave the machine. A member may name its own kind locally; upstream it is
-// member_report, since a made-up kind ("flipcash_ios_build") can carry a name.
+// member_report, since a made-up kind ("widget_ios_build") can carry a name.
 export const SEND_KINDS = new Set([...Object.keys(HARNESS_KINDS), 'member_report']);
 
 // AGENT_TEAM_FEEDBACK unset or empty leaves sending on, as do these. Any other value turns

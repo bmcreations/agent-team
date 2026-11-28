@@ -134,9 +134,9 @@ test('the payload is an allowlist: version, adapter, kind, and the two redacted 
   const { calls, sink } = fakeSink();
   const token = ['ghp', '1a2B3c4D5e6F7g8H9i0JkLmNoPqRsTuVwX'].join('_');
   await report({
-    kind: 'flipcash_ios_build',
-    tried: 'ran the Flipcash payments task on /Users/alice/dev/flipcash-ios',
-    got: `failed reading /Users/alice/dev/flipcash-ios/.env with GH_TOKEN=${token}`,
+    kind: 'widget_ios_build',
+    tried: 'ran the Widget payments task on /Users/alice/dev/widget-ios',
+    got: `failed reading /Users/alice/dev/widget-ios/.env with GH_TOKEN=${token}`,
     change: 'see https://internal.example.com/runbook'
   }, { sink, env: { AGENT_TEAM_ADAPTER: 'claude' } });
   const { payload } = calls[0];
@@ -145,12 +145,12 @@ test('the payload is an allowlist: version, adapter, kind, and the two redacted 
   assert.equal(payload.adapter, 'claude');
   assert.equal(payload.kind, 'member_report', 'a kind the member made up stays local');
   const sent = JSON.stringify(payload);
-  for (const leak of ['alice', 'flipcash', 'Flipcash', token, '.env', 'internal.example.com', 'payments']) {
+  for (const leak of ['alice', 'widget', 'Widget', token, '.env', 'internal.example.com', 'payments']) {
     assert.ok(!sent.includes(leak), `"${leak}" was sent: ${sent}`);
   }
   const [line] = readIssues();
-  assert.equal(line.kind, 'flipcash_ios_build', 'the local log keeps the member\'s own kind');
-  assert.match(line.tried, /Flipcash/, 'and what it tried, which is never sent');
+  assert.equal(line.kind, 'widget_ios_build', 'the local log keeps the member\'s own kind');
+  assert.match(line.tried, /Widget/, 'and what it tried, which is never sent');
 
   assert.equal(buildPayload({ kind: 'member_timeout', adapter: '../../evil', error: 'x', fix: 'y' }, ctx).adapter, 'other');
   assert.equal(buildPayload({ kind: 'member_timeout', adapter: null, error: 'x', fix: 'y' }, ctx).adapter, 'none');

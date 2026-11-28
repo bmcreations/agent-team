@@ -4,21 +4,21 @@ import { readFileSync } from 'node:fs';
 import { redact, redactionContext } from '../src/redact.js';
 
 // A machine and a run that are not this one: a user "alice" on host "alices-mbp", working in
-// two checkouts of acme-corp's flipcash apps, with members named after the product.
+// two checkouts of acme-corp's widget apps, with members named after the product.
 const ctx = redactionContext({
   env: {
     HOME: '/Users/alice', USER: 'alice', HOSTNAME: 'alices-mbp.local',
-    AGENT_TEAM_PROJECT_ROOT: '/Users/alice/dev/flipcash-ios',
-    AGENT_TEAM_SOURCE_ROOT: '/Users/alice/dev/flipcash-android'
+    AGENT_TEAM_PROJECT_ROOT: '/Users/alice/dev/widget-ios',
+    AGENT_TEAM_SOURCE_ROOT: '/Users/alice/dev/widget-android'
   },
-  cwd: '/Users/alice/dev/flipcash-ios',
+  cwd: '/Users/alice/dev/widget-ios',
   extraNames: ['ios-lead', 'payments-explorer'],
-  git: (root) => (root.endsWith('flipcash-ios') ? [{ owner: 'acme-corp', repo: 'flipcash-ios' }] : [])
+  git: (root) => (root.endsWith('widget-ios') ? [{ owner: 'acme-corp', repo: 'widget-ios' }] : [])
 });
 
 // Strings that must never survive, whatever the input wraps them in.
 const NAMES = [
-  'alice', 'acme', 'flipcash', 'alices-mbp', 'ios-lead', 'payments-explorer', 'Client Work',
+  'alice', 'acme', 'widget', 'alices-mbp', 'ios-lead', 'payments-explorer', 'Client Work',
   'secret-proj', 'secret-app', 'private-thing', 'PaymentService', 'StripeClient', 'hunter2'
 ];
 // Each vendor key is joined at runtime so this file holds no key-shaped literal for a secret
@@ -38,8 +38,8 @@ const TOKENS = {
 };
 
 const HOSTILE = [
-  ["a quoted path with spaces", "ENOENT: no such file or directory, open '/Users/alice/Client Work/flipcash ios/App.swift'"],
-  ['a git remote', 'git push failed: git@github.com:acme-corp/flipcash-ios.git rejected (non-fast-forward)'],
+  ["a quoted path with spaces", "ENOENT: no such file or directory, open '/Users/alice/Client Work/widget ios/App.swift'"],
+  ['a git remote', 'git push failed: git@github.com:acme-corp/widget-ios.git rejected (non-fast-forward)'],
   ['a Windows path', 'cannot read C:\\Users\\Alice\\repos\\secret-proj\\main.ts:12'],
   ['a Windows path with forward slashes', 'cannot read D:/work/secret-proj/app.kt'],
   ['a UNC share', 'copy failed: \\\\fileserver\\share\\alice\\notes.txt'],
@@ -51,15 +51,15 @@ const HOSTILE = [
   ['key=value secrets', 'login failed: password=hunter2 "api_key": "abc123xyz" client_secret: s3cr3t'],
   ['an Authorization header', 'curl -H "Authorization: Bearer abc.def.ghi123456" returned 403'],
   ['a database URL', 'DATABASE_URL=postgres://admin:pw@db.acme.internal:5432/prod refused'],
-  ['a URL with a token', 'GET https://ci.acme.internal/job/flipcash?token=abc123 failed'],
+  ['a URL with a token', 'GET https://ci.acme.internal/job/widget?token=abc123 failed'],
   ['an email', 'commit rejected for alice.smith@acme-corp.com'],
   ['a username in any case', 'User ALICE lacks permission; Alice tried again as alice'],
   ['zero-width characters', 'al\u200Bice ran flip\u200Dcash-ios with \uFEFFacme-corp'],
   ['full-width letters', '\uFF41\uFF4C\uFF49\uFF43\uFF45 ran it'],
-  ['an owner/repo slug', 'see acme-corp/flipcash-ios#42'],
+  ['an owner/repo slug', 'see acme-corp/widget-ios#42'],
   ['a slug the context does not know', 'cloned other-org/secret-app into the workspace'],
   ['a home-relative path', 'missing ~/dev/private-thing/.env.production'],
-  ['a path inside the project', 'build failed at /Users/alice/dev/flipcash-ios/Sources/Pay.swift:10'],
+  ['a path inside the project', 'build failed at /Users/alice/dev/widget-ios/Sources/Pay.swift:10'],
   ['a relative path', 'error in Sources/Payments/StripeClient.swift:88:4'],
   ['a bare file name', 'PaymentService.swift failed to compile'],
   ['a member name', 'ios-lead timed out; payments-explorer never ran'],
@@ -111,7 +111,7 @@ test('redact caps the length and rejects non-strings', () => {
 
 test('replaced names become placeholders, not blanks', () => {
   assert.equal(redact('alice ran it on alices-mbp', ctx), '<user> ran it on <host>');
-  assert.match(redact('see acme-corp/flipcash-ios', ctx), /<owner>\/<repo>/);
+  assert.match(redact('see acme-corp/widget-ios', ctx), /<owner>\/<repo>/);
   assert.match(redact(`token ${TOKENS.github}`, ctx), /<secret>/);
 });
 
