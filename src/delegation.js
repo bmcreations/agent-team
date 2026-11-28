@@ -19,6 +19,17 @@
 const FENCED = /^```[A-Za-z0-9_-]*[ \t]*\r?\n([\s\S]*?)\r?\n?```$/;
 const SENTINEL = /"status"\s*:\s*"delegating"/;
 
+// The ```harness_issues block src/brief.js asks a member to end its final answer with, read
+// by src/issues.js. Only a block that ends the text counts. The brief tells a manager to keep
+// it out of a delegation answer; one that adds it anyway still delegates, since the answer
+// is judged without it, and dispatch reads the block off the summary as for any other round.
+export const HARNESS_BLOCK = /(?:^|\r?\n)[ \t]*```harness_issues[ \t]*\r?\n([\s\S]*?)\r?\n?[ \t]*```\s*$/;
+
+const withoutHarnessBlock = (text) => {
+  const m = HARNESS_BLOCK.exec(text);
+  return m ? text.slice(0, m.index) : text;
+};
+
 function parseObject(text) {
   const fenced = FENCED.exec(text);
   const body = fenced ? fenced[1].trim() : text;
@@ -83,7 +94,7 @@ export function parseDelegation(text, brief) {
 
 // The status, summary and delegations an adapter reports for a member's final text.
 export function answerOutcome(text, brief) {
-  const d = parseDelegation(text, brief);
+  const d = parseDelegation(typeof text === 'string' ? withoutHarnessBlock(text) : text, brief);
   if (d.kind === 'delegating') {
     return { status: 'delegating', summary: text, delegations: d.delegations };
   }

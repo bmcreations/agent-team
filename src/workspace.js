@@ -528,7 +528,7 @@ function dropSymlinks(dir) {
 // wants workspaces somewhere specific; XDG_CACHE_HOME and ~/.cache are the ordinary
 // fallbacks. A stable cache location (not os.tmpdir()) matters because a workspace kept
 // after a failed adapter run is evidence the user inspects later, and tmpdir gets reaped.
-function cacheRoot() {
+export function cacheRoot() {
   return process.env.AGENT_TEAM_WORKSPACE_ROOT || process.env.XDG_CACHE_HOME
     || join(homedir(), '.cache');
 }

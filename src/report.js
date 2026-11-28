@@ -73,12 +73,18 @@ export function renderRun(run) {
   ]);
   const cost = sumTree(run.tree, (n) => n.usage?.cost_usd ?? null);
   const advisor = sumTree(run.tree, (n) => n.usage?.advisor_calls ?? null);
+  // Each node keeps its own harness issues (src/issues.js); runs logged before they were
+  // recorded, and an extension's runs, have none.
+  const issues = nodes.flatMap(([n]) => (n.harness_issues ?? []).map((i) => `- ${n.member} ${i.kind} (${i.source}): ${i.message ?? ''}`.trimEnd()));
   return [
     `${run.at}  ${run.task ?? ''}`.trimEnd(),
     '',
     table([header, ...rows], new Set(withTokens ? [3, 4, 5, 6, 7] : [3, 4, 5, 6])),
     '',
-    `total ${formatDuration(run.tree.elapsed_ms)}  ${formatCost(cost)}  advisor calls ${formatCount(advisor)}`
+    `total ${formatDuration(run.tree.elapsed_ms)}  ${formatCost(cost)}  advisor calls ${formatCount(advisor)}`,
+    ...(issues.length
+      ? ['', `harness issues (${issues.length})${run.run_id ? `, run ${run.run_id}` : ''}; \`agent-team issues\` lists them all:`, ...issues]
+      : [])
   ].join('\n');
 }
 

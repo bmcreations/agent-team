@@ -220,7 +220,8 @@ if (sub === 'probe') {
         summary = `claude exited abnormally (signal: none, error: ${r.error?.code ?? 'unknown'})`;
       }
       process.stdout.write(JSON.stringify({
-        status: 'failed', summary, log_path: logPath
+        status: 'failed', summary, log_path: logPath,
+        ...(r.error?.code === 'ETIMEDOUT' ? { timed_out: true } : {})
       }) + '\n', () => process.exit(0));
     } else if (r.status !== 0) {
       process.stdout.write(JSON.stringify({

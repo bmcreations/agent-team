@@ -91,6 +91,30 @@ function advisorSection() {
   ].join('\n');
 }
 
+// Roadblocks in agent-team itself, read back by src/issues.js and kept in the issues log
+// (docs/harness-issues.md). A manager may delegate, and a delegation answer must be the JSON
+// object alone, so the block is asked for in a final answer only.
+function harnessIssuesSection(canDelegate) {
+  return [
+    '# Harness issues',
+    '',
+    'agent-team, the harness that started you, wants to know where it got in your way: a',
+    'command or tool it gave you that failed, a limit that cut your work short, a brief that',
+    'was wrong or left something out. Report problems with agent-team only, not problems in',
+    "this repository's own code.",
+    '',
+    'If you hit one, end your final answer with this block, after everything else:',
+    '',
+    '    ```harness_issues',
+    '    [{"kind": "<short_snake_case>", "tried": "what you did", "blocked": "what came back',
+    '      or stopped you", "fix": "the change you would make to agent-team"}]',
+    '    ```',
+    '',
+    'Leave the block out if the harness blocked nothing. Leave out secrets and file contents.',
+    ...(canDelegate ? ['Never add it to a delegation answer, which must stay the JSON object alone.'] : [])
+  ].join('\n');
+}
+
 export function buildBrief({
   resolved, task, cwd, denyPaths, skillText = null, dialectText = null,
   timeoutSec = 900, depth = 0, maxDepth = 3, priorResults = null, cloud = null, session = null,
@@ -120,6 +144,7 @@ export function buildBrief({
     );
   }
   if (resolved.agent === 'claude' && resolved.advisor) sections.push(advisorSection());
+  sections.push(harnessIssuesSection(canDelegate));
   sections.push(`# Task\n\n${task}`);
 
   return {
