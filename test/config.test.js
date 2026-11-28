@@ -766,3 +766,12 @@ test('distinct_from may not name a team member', () => {
   });
   assert.throws(() => loadConfig(root), /"distinct_from" names "ios", which is another team/);
 });
+
+test('defaults.feedback is on unless the config sets it false, and must be a boolean', () => {
+  assert.equal(loadConfig(project(OK)).defaults.feedback, true);
+  assert.equal(loadConfig(project({ ...OK, defaults: { feedback: false } })).defaults.feedback, false);
+  for (const bad of ['false', 0, null, 'off']) {
+    assert.throws(() => loadConfig(project({ ...OK, defaults: { feedback: bad } })),
+      /"defaults.feedback" must be true or false/, `feedback: ${JSON.stringify(bad)}`);
+  }
+});

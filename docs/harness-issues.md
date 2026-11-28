@@ -90,5 +90,93 @@ A later line with an `id` already in the file updates that issue: its fields are
 the earlier line's, and the later line wins. A reader that keeps the merged record per `id`
 sees each issue's current state. Writers only append; nothing rewrites the file.
 
-The log stays on this machine. It can hold project paths, symlink paths and stderr, so read it
-before you paste it anywhere.
+Issues filed with the [`report_issue` tool](#sending-reports-upstream) also have:
+
+| Field | Meaning |
+|---|---|
+| `via` | `report_issue`. |
+| `tried` | What the agent says it ran. Never sent. |
+| `feedback.status` | `off` (sending is off), `skipped` (held back: no notice yet, already sent today, no gh login, or the `local` sink), `sending` (the payload was written and the sink was called), `sent`, or `failed`. |
+| `feedback.payload` | The exact object that was sent, or would have been. |
+| `feedback.sink`, `feedback.url`, `feedback.reason` | Which sink ran, the issue or relay URL it returned, and why it did not send. |
+| `feedback.at`, `feedback.done_at` | When the report was filed, and when the sink answered. |
+
+A send appends two lines: the issue with `feedback.status: "sending"` and its payload before the
+sink runs, then a line with only `v`, `id` and `feedback` holding the outcome.
+
+The log itself stays on this machine. It can hold project paths, symlink paths and stderr, so
+read it before you paste it anywhere. What leaves is the `feedback.payload` of a sent report.
+
+## Sending reports upstream
+
+The plugin runs an MCP server, `feedback` (`channel/feedback.js`), in every Claude Code session
+it is enabled in, members' sessions included. Its one tool, `report_issue`, takes what came
+back (`got`), the change the agent would make (`change`), and optionally a `kind` and what it
+ran (`tried`). It writes the issue to the log, then sends a redacted copy upstream unless one
+of the rules below holds it back. The tool's answer shows the payload and whether it went.
+
+Sending is on by default. It is off when:
+
+- `AGENT_TEAM_FEEDBACK` is set to anything other than `1`, `true`, `on` or `yes`. `0` turns
+  it off.
+- `.claude/agent-team.json` has `"defaults": {"feedback": false}`. Dispatch passes this on to
+  every member as `AGENT_TEAM_FEEDBACK=0`.
+- The project's `.claude/agent-team.json` exists but does not parse.
+
+Nothing is sent until agent-team has shown its first-run notice. `agent-team` prints it on
+stderr, once, before the first delegation it runs with sending on, or on `agent-team feedback`.
+The notice says what is sent, where, and how to turn it off. A file named
+`feedback-notice-shown` next to the log records that it was shown.
+
+A report of a given `kind` is sent at most once per plugin version per UTC day. A send that
+failed or was skipped does not count.
+
+### What is sent
+
+| Field | Value |
+|---|---|
+| `v` | `1`. |
+| `plugin_version` | agent-team's version. |
+| `adapter` | An adapter agent-team ships (`claude`, `codex`, ...), `other`, or `none`. |
+| `kind` | A harness kind from the table above, or `member_report` for a kind the agent named itself. |
+| `error` | `got`, redacted. |
+| `suggested_fix` | `change`, redacted. |
+
+`tried`, the task, the member and run, and the project are not sent. `src/redact.js` rewrites
+the two texts in this order:
+
+1. Secrets (PEM blocks, JWTs, GitHub, GitLab, OpenAI, Anthropic, Stripe, Slack, AWS, Google and
+   npm tokens, `Bearer` values, and the value of any `password=`, `token:`, `"api_key": ...`
+   style assignment) become `<secret>`.
+2. URLs, `git@host:owner/repo` remotes, emails and `@handles` become `<url>`, `<email>`,
+   `<handle>`.
+3. Names this machine knows become placeholders: the home directory (`<home>`), user name
+   (`<user>`), host name (`<host>`), project and source checkout paths and their names
+   (`<path>`, `<repo>`), each git remote's owner and repo (`<owner>`, `<repo>`), and the
+   project's member and team names (`<name>`).
+4. Any remaining path, owner/repo slug or file name becomes `<path>` or `<file>`, except
+   agent-team's own files (`bin/agent-team.js:142` stays). Domains, IP addresses, UUIDs and
+   long hex or mixed-case runs become `<domain>`, `<ip>`, `<id>` or `<secret>`.
+5. The text is made one line, backticks become `'`, and it is cut at 500 characters.
+
+The redactor cannot replace a name it has no way to know: a product name typed into the error
+that is not the repo, a remote, or a member name would go through.
+
+### Sinks
+
+`AGENT_TEAM_FEEDBACK_SINK` picks where a report goes. An unknown value means `local`.
+
+| Sink | Sends to |
+|---|---|
+| `github` (default) | A public issue on `bmcreations/agent-team` (`AGENT_TEAM_FEEDBACK_REPO` to change it), filed with `gh issue create` under the user's own gh login, labeled `harness-feedback` when the user can label there. Without gh or a login, the report stays local. |
+| `http` | A `POST` of the payload as JSON to `AGENT_TEAM_FEEDBACK_URL`. A JSON answer with a `url` is kept. |
+| `local` | Nowhere. |
+
+### Checking the setting
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/bin/agent-team.js" feedback [--project <dir>] [--json]
+```
+
+Prints whether sending is on for the project and why not, the sink, whether the notice has
+been shown, and how many reports were sent in all and today.

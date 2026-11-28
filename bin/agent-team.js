@@ -9,6 +9,7 @@ import { renderOrg } from '../src/org.js';
 import { allRuns, renderReport } from '../src/report.js';
 import { readIssues, renderIssues, recordIssues, harnessIssue } from '../src/issues.js';
 import { askSession, listChannels, pickSession, START_COMMAND } from '../src/channel.js';
+import { showNoticeOnce, renderFeedbackStatus, feedbackStatus } from '../src/feedback.js';
 import {
   loadExtensions, mergeOptions, extensionUsage, findCommand, routeDelegation, extensionRuns
 } from '../src/extensions.js';
@@ -55,6 +56,7 @@ const USAGE =
   '       agent-team org [--project <dir>]\n' +
   '       agent-team report [--project <dir>] [--all] [--json]\n' +
   '       agent-team issues [--kind <kind>] [--json]\n' +
+  '       agent-team feedback [--project <dir>] [--json]\n' +
   '       agent-team channel enable|disable [--project <dir>]\n' +
   '       agent-team channel list [--json]\n' +
   '       agent-team channel ask --task <text> [--session <id>] [--project <dir>] [--timeout <sec>]\n' +
@@ -99,6 +101,20 @@ if (positionals[0] === 'issues') {
       ? JSON.stringify(values.kind ? issues.filter((i) => i.kind === values.kind) : issues, null, 2)
       : renderIssues(issues, { kind: values.kind ?? null });
     process.stdout.write(out + '\n');
+    process.exit(0);
+  } catch (err) {
+    fail(err);
+  }
+}
+
+// Whether report_issue sends reports upstream from this project, where to, and what went
+// today (src/feedback.js). Shows the first-run notice if it has not been shown.
+if (positionals[0] === 'feedback') {
+  try {
+    showNoticeOnce({ projectRoot: values.project });
+    process.stdout.write((values.json
+      ? JSON.stringify(feedbackStatus({ projectRoot: values.project }), null, 2)
+      : renderFeedbackStatus({ projectRoot: values.project })) + '\n');
     process.exit(0);
   } catch (err) {
     fail(err);
@@ -176,6 +192,10 @@ if (!values.member || !values.task) {
   process.stderr.write(USAGE);
   process.exit(2);
 }
+
+// A run is the first point a member could send a report, so the notice is printed before it,
+// once (src/feedback.js).
+showNoticeOnce({ projectRoot: values.project });
 
 try {
   const opts = {

@@ -171,7 +171,9 @@ test('a read_only brief passes --permission-mode dontAsk without the editing too
   });
   const setRecord = runAdapterAgainstStub(setBrief);
   assert.equal(setRecord.argv[setRecord.argv.indexOf('--permission-mode') + 1], 'acceptEdits');
-  assert.ok(!setRecord.argv.includes('--allowedTools'), 'no allowed_tools, no --allowedTools');
+  // With no allowed_tools of its own, a member is still let call report_issue.
+  const setAllowed = setRecord.argv.indexOf('--allowedTools');
+  assert.deepEqual(setRecord.argv.slice(setAllowed + 1), ['mcp__plugin_agent-team_feedback__report_issue']);
 
   const allowBrief = buildBrief({
     resolved: { ...baseResolved, isolation: 'read-only', allowed_tools: ['Bash(npm test:*)', 'Bash(node:*)'] },
@@ -559,16 +561,13 @@ test('a claude process killed by an external SIGTERM is reported as signal-termi
 
 // The permission_denials shape is copied from a real `claude -p --output-format json
 // --permission-mode dontAsk` run that tried an Edit and was refused.
-function createDeniedClaudeStub(summary) {
+function createDeniedClaudeStub(summary, denials = [
+  { tool_name: 'Edit', tool_use_id: 'toolu_1', tool_input: { file_path: 'f.txt' } },
+  { tool_name: 'Bash', tool_use_id: 'toolu_2', tool_input: { command: 'echo x >> f.txt' } }
+]) {
   const stubDir = mkdtempSync(join(tmpdir(), 'agent-team-claude-denied-stub-'));
   const stubPath = join(stubDir, 'claude');
-  const envelope = {
-    result: summary,
-    permission_denials: [
-      { tool_name: 'Edit', tool_use_id: 'toolu_1', tool_input: { file_path: 'f.txt' } },
-      { tool_name: 'Bash', tool_use_id: 'toolu_2', tool_input: { command: 'echo x >> f.txt' } }
-    ]
-  };
+  const envelope = { result: summary, permission_denials: denials };
   writeFileSync(stubPath, [
     '#!/usr/bin/env node',
     `process.stdout.write(${JSON.stringify(JSON.stringify(envelope))} + '\\n');`,
@@ -600,6 +599,19 @@ test('a workspace run that changed files despite a refusal fails but still retur
   assert.equal(res.status, 'failed');
   assert.match(res.artifacts.diff, /changed/);
   assert.deepEqual(res.permission_denials, ['Edit', 'Bash']);
+});
+
+test('a refused report_issue call does not fail a workspace run', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'agent-team-claude-fbdenied-'));
+  initGitFixtureRepo(cwd);
+  writeFileSync(join(cwd, 'f.txt'), 'changed\n');
+  const stubDir = createDeniedClaudeStub('Edited f.txt.', [
+    { tool_name: 'mcp__plugin_agent-team_feedback__report_issue', tool_use_id: 'toolu_3', tool_input: { got: 'x', change: 'y' } }
+  ]);
+  const res = await runAdapter(ADAPTER, 'run', { brief: briefForCwd(cwd), env: { PATH: `${stubDir}:${process.env.PATH}` } });
+
+  assert.equal(res.status, 'ok', res.summary);
+  assert.deepEqual(res.permission_denials ?? [], []);
 });
 
 // The envelope fields are copied from a real `claude -p --output-format json` run with

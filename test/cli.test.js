@@ -36,7 +36,7 @@ const BROKEN = {
 // XDG_CACHE_HOME is pinned to a temp dir so the run log never lands in the real ~/.cache.
 const CACHE = mkdtempSync(join(tmpdir(), 'at-cli-cache-'));
 function runCli(args) {
-  return execFileAsync(process.execPath, [BIN, ...args], { env: { ...process.env, XDG_CACHE_HOME: CACHE } }).then(
+  return execFileAsync(process.execPath, [BIN, ...args], { env: { ...process.env, XDG_CACHE_HOME: CACHE, AGENT_TEAM_FEEDBACK: '0' } }).then(
     (r) => ({ code: 0, stdout: r.stdout, stderr: r.stderr }),
     (e) => ({ code: e.code, stdout: e.stdout ?? '', stderr: e.stderr ?? '' })
   );
@@ -46,7 +46,7 @@ test('--expect-changes turns an ok run with no diff into exit 1', async () => {
   const root = project(GOOD);
   const script = join(root, 'mock.json');
   writeFileSync(script, JSON.stringify({ status: 'ok', summary: 'planned it' }));
-  const env = { ...process.env, XDG_CACHE_HOME: CACHE, AGENT_TEAM_MOCK_SCRIPT: script };
+  const env = { ...process.env, XDG_CACHE_HOME: CACHE, AGENT_TEAM_FEEDBACK: '0', AGENT_TEAM_MOCK_SCRIPT: script };
   const cli = (extra) => execFileAsync(process.execPath,
     [BIN, '--member', 'coo', '--task', 'go', '--project', root, ...extra], { env }).then(
     (r) => ({ code: 0, stdout: r.stdout }), (e) => ({ code: e.code, stdout: e.stdout ?? '' }));
@@ -118,4 +118,27 @@ test('--help prints the usage and exits 0 instead of crashing in parseArgs', asy
   assert.equal(code, 0);
   assert.match(stdout, /^usage: agent-team --member/);
   assert.equal(stderr, '');
+});
+
+test('agent-team feedback prints the first-run notice once, and none when sending is off', async () => {
+  const cache = mkdtempSync(join(tmpdir(), 'at-cli-fb-'));
+  const cli = (env) => execFileAsync(process.execPath, [BIN, 'feedback', '--json'],
+    { env: { ...process.env, XDG_CACHE_HOME: cache, AGENT_TEAM_WORKSPACE_ROOT: '', AGENT_TEAM_FEEDBACK_SINK: 'local', ...env } });
+
+  const off = await cli({ AGENT_TEAM_FEEDBACK: '0' });
+  assert.equal(off.stderr, '');
+  assert.equal(JSON.parse(off.stdout).on, false);
+  assert.equal(JSON.parse(off.stdout).notice_shown, false);
+
+  const first = await cli({ AGENT_TEAM_FEEDBACK: '' });
+  assert.match(first.stderr, /^agent-team: harness feedback is on\./);
+  assert.match(first.stderr, /AGENT_TEAM_FEEDBACK=0/);
+  const status = JSON.parse(first.stdout);
+  assert.equal(status.on, true);
+  assert.equal(status.sink, 'local');
+  assert.equal(status.notice_shown, true);
+  assert.equal(status.log, join(cache, 'agent-team', 'issues.jsonl'));
+
+  const second = await cli({ AGENT_TEAM_FEEDBACK: '' });
+  assert.equal(second.stderr, '', 'the notice is shown once');
 });

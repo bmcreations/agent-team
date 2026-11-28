@@ -77,6 +77,17 @@ To see the reporting tree for a config:
 node ~/.claude/plugins/cache/agent-team/agent-team/<version>/bin/agent-team.js org
 ```
 
+## Harness feedback
+
+The plugin adds a `report_issue` tool that agents call when agent-team itself gets in their
+way. Each report goes to `~/.cache/agent-team/issues.jsonl`. Unless you turn it off, a redacted
+copy (plugin version, adapter, issue kind, error text and suggested fix) is also filed as a
+public issue on bmcreations/agent-team under your own `gh` login, at most once per kind per
+day. Nothing is sent before agent-team has printed a one-time notice. Turn it off with
+`AGENT_TEAM_FEEDBACK=0` or `"defaults": {"feedback": false}`. The
+[rules](docs/harness-issues.md#sending-reports-upstream) list what is sent and what the
+redactor replaces.
+
 ## Documentation
 
 - [Configuration](docs/configuration.md): every member field, `defaults`, and `deny_paths`
