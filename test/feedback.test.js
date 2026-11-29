@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   feedbackSetting, reportIssue, buildPayload, showNoticeOnce, markNoticeShown, noticeShown,
-  noticeText, pickSink, SINKS, FEEDBACK_LABEL, feedbackStatus
+  noticeText, pickSink, SINKS, FEEDBACK_LABEL, FEEDBACK_RELAY_URL, feedbackStatus
 } from '../src/feedback.js';
 import { issuesPath, readIssues, recordIssues } from '../src/issues.js';
 import { redactionContext } from '../src/redact.js';
@@ -101,7 +101,13 @@ test('the notice prints once, says what is sent and how to turn it off, and not 
   assert.match(out[0], /^agent-team: harness feedback is on\./);
   assert.match(out[0], /AGENT_TEAM_FEEDBACK=0/);
   assert.match(out[0], /"defaults": \{"feedback": false\}/);
-  assert.match(out[0], /your own gh login/, 'the default sink files under the user\'s account, and says so');
+  const prose = out[0].replace(/\s+/g, ' ');
+  assert.match(prose, /agent-team's feedback relay \(agent-team-feedback-relay\.brandon-92b\.workers\.dev\)/,
+    'the notice names where reports go');
+  assert.match(prose, /public GitHub issue on bmcreations\/agent-team/);
+  assert.match(prose, /IP address only as a rate-limit key/);
+  assert.ok(out[0].split('\n').filter((l) => !l.includes(issuesPath())).every((l) => l.length <= 94),
+    'the notice wraps, apart from the log path');
   assert.match(out[0], /never sends repo\s+contents, the task, file names/);
   assert.ok(out[0].includes(issuesPath()));
   assert.match(noticeText(SINKS.local()), /keeps reports in the local log only/);
@@ -191,12 +197,16 @@ test('report_issue refuses a report without what came back and the change to mak
   await assert.rejects(report({ change: null }, { sink: fakeSink().sink }), /needs "got"/);
 });
 
-test('the sink is picked by AGENT_TEAM_FEEDBACK_SINK, github by default, local for anything unknown', () => {
-  assert.equal(pickSink({}).name, 'github');
-  assert.equal(pickSink({ AGENT_TEAM_FEEDBACK_SINK: 'http' }).name, 'http');
+test('the sink is picked by AGENT_TEAM_FEEDBACK_SINK, the relay by default, local for anything unknown', () => {
+  assert.equal(pickSink({}).name, 'http');
+  assert.equal(pickSink({ AGENT_TEAM_FEEDBACK_SINK: 'github' }).name, 'github');
   assert.equal(pickSink({ AGENT_TEAM_FEEDBACK_SINK: 'local' }).name, 'local');
   assert.equal(pickSink({ AGENT_TEAM_FEEDBACK_SINK: 'pastebin' }).name, 'local');
-  assert.match(pickSink({}).describe, /bmcreations\/agent-team, filed with your own gh login/);
+  assert.match(pickSink({}).describe, /feedback relay \(agent-team-feedback-relay\.brandon-92b\.workers\.dev\)/);
+  assert.equal(FEEDBACK_RELAY_URL, 'https://agent-team-feedback-relay.brandon-92b.workers.dev/v1/feedback',
+    'the relay Worker is deployed under this name; changing it strands every installed plugin');
+  assert.match(pickSink({ AGENT_TEAM_FEEDBACK_URL: 'http://127.0.0.1:9/x' }).describe, /^a short report to http:\/\/127\.0\.0\.1:9\/x$/);
+  assert.match(pickSink({ AGENT_TEAM_FEEDBACK_SINK: 'github' }).describe, /bmcreations\/agent-team, filed with your own gh login/);
 });
 
 // A gh that logs its argv and plays one of three parts: logged in, logged in but unable to
@@ -250,27 +260,39 @@ test('the github sink retries without the label, and keeps the report local with
   assert.equal(gh.calls().filter((a) => a[0] === 'issue').length, 2, 'no issue create without a login');
 });
 
+// The relay's answers, as docs/harness-issues.md gives them: {issue}, {issue, duplicate},
+// and {error} with a 4xx or 5xx.
 test('the http sink posts the payload as JSON and reports the relay\'s answer', async () => {
   const got = [];
-  let answer = 200;
+  const answers = [
+    [200, { issue: 'https://github.com/example/agent-team-test/issues/1' }],
+    [200, { issue: 'https://github.com/example/agent-team-test/issues/1', duplicate: true }],
+    [422, { error: 'error looks like it holds a secret, so nothing was filed' }],
+    [429, { error: 'the relay has taken its reports for today' }],
+    [502, 'not json']
+  ];
   const server = createServer((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; });
     req.on('end', () => {
       got.push({ method: req.method, type: req.headers['content-type'], body: JSON.parse(body) });
-      res.writeHead(answer, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ url: 'https://relay.example.test/r/1' }));
+      const [status, answer] = answers[got.length - 1];
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(typeof answer === 'string' ? answer : JSON.stringify(answer));
     });
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   try {
-    const sink = SINKS.http({ AGENT_TEAM_FEEDBACK_URL: `http://127.0.0.1:${server.address().port}/report` });
+    const sink = SINKS.http({ AGENT_TEAM_FEEDBACK_URL: `http://127.0.0.1:${server.address().port}/v1/feedback` });
     const payload = buildPayload({ kind: 'dropped_symlinks', adapter: 'codex', error: '7 dropped', fix: 'keep them' }, ctx);
-    assert.deepEqual(await sink.send(payload), { status: 'sent', url: 'https://relay.example.test/r/1' });
+    assert.deepEqual(await sink.send(payload), { status: 'sent', url: 'https://github.com/example/agent-team-test/issues/1' });
     assert.deepEqual(got[0], { method: 'POST', type: 'application/json', body: payload });
-    answer = 500;
-    assert.equal((await sink.send(payload)).status, 'failed');
-    assert.equal((await SINKS.http({}).send(payload)).status, 'skipped');
+    assert.deepEqual(await sink.send(payload),
+      { status: 'sent', url: 'https://github.com/example/agent-team-test/issues/1', duplicate: true });
+    assert.deepEqual(await sink.send(payload),
+      { status: 'failed', reason: 'the relay answered HTTP 422: error looks like it holds a secret, so nothing was filed' });
+    assert.match((await sink.send(payload)).reason, /HTTP 429: the relay has taken its reports for today/);
+    assert.deepEqual(await sink.send(payload), { status: 'failed', reason: 'the relay answered HTTP 502' });
   } finally {
     server.close();
   }

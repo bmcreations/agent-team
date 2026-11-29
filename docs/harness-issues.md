@@ -98,7 +98,8 @@ Issues filed with the [`report_issue` tool](#sending-reports-upstream) also have
 | `tried` | What the agent says it ran. Never sent. |
 | `feedback.status` | `off` (sending is off), `skipped` (held back: no notice yet, already sent today, no gh login, or the `local` sink), `sending` (the payload was written and the sink was called), `sent`, or `failed`. |
 | `feedback.payload` | The exact object that was sent, or would have been. |
-| `feedback.sink`, `feedback.url`, `feedback.reason` | Which sink ran, the issue or relay URL it returned, and why it did not send. |
+| `feedback.sink`, `feedback.url`, `feedback.reason` | Which sink ran, the issue URL it returned, and why it did not send. |
+| `feedback.duplicate` | `true` when the relay added the report as a comment on that day's issue. |
 | `feedback.at`, `feedback.done_at` | When the report was filed, and when the sink answered. |
 
 A send appends two lines: the issue with `feedback.status: "sending"` and its payload before the
@@ -168,9 +169,30 @@ that is not the repo, a remote, or a member name would go through.
 
 | Sink | Sends to |
 |---|---|
-| `github` (default) | A public issue on `bmcreations/agent-team` (`AGENT_TEAM_FEEDBACK_REPO` to change it), filed with `gh issue create` under the user's own gh login, labeled `harness-feedback` when the user can label there. Without gh or a login, the report stays local. |
-| `http` | A `POST` of the payload as JSON to `AGENT_TEAM_FEEDBACK_URL`. A JSON answer with a `url` is kept. |
+| `http` (default) | A `POST` of the payload as JSON to agent-team's feedback relay, `https://agent-team-feedback-relay.brandon-92b.workers.dev/v1/feedback`, or to `AGENT_TEAM_FEEDBACK_URL`. The relay files the issue with its own token, so the user needs no GitHub login and nothing is filed under their account. |
+| `github` | A public issue on `bmcreations/agent-team` (`AGENT_TEAM_FEEDBACK_REPO` to change it), filed with `gh issue create` under the user's own gh login, labeled `harness-feedback` when the user can label there. Without gh or a login, the report stays local. |
 | `local` | Nowhere. |
+
+### The relay
+
+The relay is a Cloudflare Worker run by agent-team's maintainer. For each report it:
+
+1. Refuses a body that is not exactly the fields under [What is sent](#what-is-sent), with `v`
+   other than `1`, with a malformed `plugin_version`, `adapter` or `kind`, or with either text
+   over 1000 characters (`400`). An adapter or kind it does not know is filed as `other` or
+   `member_report`, so a release that adds a kind gets through before the relay learns it.
+2. Refuses text that still looks like a token or a private key (`422`), in case a caller
+   skipped the redactor.
+3. Takes 3 reports a minute per address and 30 a day in all (`429`). The address is the rate
+   limit's key and is not stored or filed.
+4. Files a public issue on `bmcreations/agent-team` labeled `harness-feedback`, titled from the
+   checked fields, with both texts in code fences. Later reports of the same `kind` and
+   `plugin_version` that UTC day are comments on that issue.
+
+It answers `{"issue": "<url>"}`, `{"issue": "<url>", "duplicate": true}` for a comment, or
+`{"error": "..."}` with the status above, `502` when GitHub refused, or `503` when it has no
+token. The `http` sink logs the issue URL as `feedback.url` and an error as `feedback.reason`.
+A relay at `AGENT_TEAM_FEEDBACK_URL` should answer the same way.
 
 ### Checking the setting
 

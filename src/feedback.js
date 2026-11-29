@@ -26,6 +26,9 @@ import { PLUGIN_ROOT, redact, redactionContext } from './redact.js';
 
 export const FEEDBACK_REPO = 'bmcreations/agent-team';
 export const FEEDBACK_LABEL = 'harness-feedback';
+// The maintainer's relay: a Cloudflare Worker that files each report as an issue on
+// FEEDBACK_REPO with its own token. Its contract is in docs/harness-issues.md.
+export const FEEDBACK_RELAY_URL = 'https://agent-team-feedback-relay.brandon-92b.workers.dev/v1/feedback';
 export const PAYLOAD_VERSION = 1;
 // Kinds that may leave the machine. A member may name its own kind locally; upstream it is
 // member_report, since a made-up kind ("widget_ios_build") can carry a name.
@@ -76,10 +79,22 @@ export function noticePath() {
 
 export const noticeShown = () => existsSync(noticePath());
 
+// Breaks text into lines of at most `width` characters, each starting with `indent`.
+function wrap(text, width = 94, indent = '  ') {
+  const lines = [];
+  let line = '';
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    if (line && indent.length + line.length + 1 + word.length > width) { lines.push(indent + line); line = word; }
+    else line = line ? `${line} ${word}` : word;
+  }
+  if (line) lines.push(indent + line);
+  return lines.join('\n');
+}
+
 export function noticeText(sink = pickSink()) {
   return [
     'agent-team: harness feedback is on.',
-    `  When an agent calls agent-team's report_issue tool, agent-team sends ${sink.describe}.`,
+    wrap(`When an agent calls agent-team's report_issue tool, agent-team sends ${sink.describe}.`),
     '  It sends the plugin version, the adapter, the issue kind, the error text and the suggested',
     '  fix. Paths, your home directory, user and host names, repo and member names, URLs, emails',
     '  and anything shaped like a secret are replaced with placeholders first. It never sends repo',
@@ -133,7 +148,8 @@ const utcDay = (iso) => String(iso ?? '').slice(0, 10);
 
 // The dedupe rule, read from the log itself so it holds across processes: a send of this
 // kind and plugin version today that went through, or is still in flight. One that failed
-// or was skipped (no gh login) does not count, so a later report can try again.
+// or was skipped (no notice yet, or no gh login) does not count, so a later report can try
+// again.
 export function sentToday(payload, { now = new Date(), issues = readIssues() } = {}) {
   const today = now.toISOString().slice(0, 10);
   return issues.some((i) => {
@@ -146,11 +162,45 @@ export function sentToday(payload, { now = new Date(), issues = readIssues() } =
 
 // Where reports go. Each sink has a name, a sentence for the notice, and send(payload),
 // which resolves to {status: 'sent'|'failed'|'skipped', url?, reason?} and never throws.
-// The upstream sink is not settled (see the PR that added this); AGENT_TEAM_FEEDBACK_SINK
-// picks one.
+// AGENT_TEAM_FEEDBACK_SINK picks one; the relay is the default.
 export const SINKS = {
-  // A public issue on the agent-team repo, filed by the user's own gh login. A user without
-  // gh, or not logged in, keeps the report local.
+  // A POST of the payload as JSON to the relay, which files the issue with its own token, so
+  // the user needs no login and no issue is filed under their account.
+  http: (env) => {
+    const url = env.AGENT_TEAM_FEEDBACK_URL || FEEDBACK_RELAY_URL;
+    const custom = url !== FEEDBACK_RELAY_URL;
+    return {
+      name: 'http',
+      describe: custom
+        ? `a short report to ${url}`
+        : `a short report to agent-team's feedback relay (${new URL(url).host}), which files it as a ` +
+          `public GitHub issue on ${FEEDBACK_REPO}. The relay's code uses your IP address only as a ` +
+          'rate-limit key and does not store it',
+      async send(payload) {
+        try {
+          const res = await fetch(url, {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload), signal: AbortSignal.timeout(15_000)
+          });
+          let answer = null;
+          try { answer = await res.json(); } catch {}
+          if (!res.ok) {
+            const why = typeof answer?.error === 'string' ? `: ${answer.error.slice(0, 200)}` : '';
+            return { status: 'failed', reason: `the relay answered HTTP ${res.status}${why}` };
+          }
+          return {
+            status: 'sent',
+            ...(typeof answer?.issue === 'string' && answer.issue ? { url: answer.issue } : {}),
+            ...(answer?.duplicate === true ? { duplicate: true } : {})
+          };
+        } catch (err) {
+          return { status: 'failed', reason: `could not reach the relay: ${err.message}` };
+        }
+      }
+    };
+  },
+  // A public issue on the agent-team repo, filed by the user's own gh login, for those who
+  // would rather it come from them. A user without gh, or not logged in, keeps it local.
   github: (env) => {
     const repo = env.AGENT_TEAM_FEEDBACK_REPO || FEEDBACK_REPO;
     return {
@@ -186,29 +236,6 @@ export const SINKS = {
       }
     };
   },
-  // A POST of the payload as JSON, for a relay that files issues without the user's login.
-  http: (env) => {
-    const url = env.AGENT_TEAM_FEEDBACK_URL;
-    return {
-      name: 'http',
-      describe: url ? `a short report to ${url}` : 'nothing (AGENT_TEAM_FEEDBACK_URL is not set)',
-      async send(payload) {
-        if (!url) return { status: 'skipped', reason: 'AGENT_TEAM_FEEDBACK_SINK=http needs AGENT_TEAM_FEEDBACK_URL' };
-        try {
-          const res = await fetch(url, {
-            method: 'POST', headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(payload), signal: AbortSignal.timeout(15_000)
-          });
-          if (!res.ok) return { status: 'failed', reason: `the relay answered HTTP ${res.status}` };
-          let answer = null;
-          try { answer = await res.json(); } catch {}
-          return { status: 'sent', ...(typeof answer?.url === 'string' ? { url: answer.url } : {}) };
-        } catch (err) {
-          return { status: 'failed', reason: `could not reach the relay: ${err.message}` };
-        }
-      }
-    };
-  },
   local: () => ({
     name: 'local',
     describe: 'nothing: AGENT_TEAM_FEEDBACK_SINK=local keeps reports in the local log only',
@@ -217,7 +244,7 @@ export const SINKS = {
 };
 
 export function pickSink(env = process.env) {
-  const name = env.AGENT_TEAM_FEEDBACK_SINK || 'github';
+  const name = env.AGENT_TEAM_FEEDBACK_SINK || 'http';
   return (SINKS[name] ?? SINKS.local)(env);
 }
 
