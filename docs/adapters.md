@@ -36,6 +36,19 @@ puts it at the top of the brief. `claude` means no dialect file.
 The adapter runs in its own process group. When the dispatch timeout expires, the whole group
 is sent `SIGKILL` and the result is `status: "timeout"`.
 
+Dispatch sets these in the adapter's environment, and the vendor CLI inherits them. The
+[`report_issue` tool](harness-issues.md#sending-reports-upstream) reads them to file a report
+under the right run and member:
+
+| Variable | Value |
+|---|---|
+| `AGENT_TEAM_RUN_ID` | The run's `run_id`. |
+| `AGENT_TEAM_MEMBER` | The member's name. |
+| `AGENT_TEAM_ADAPTER` | The agent running it, after any fallback. |
+| `AGENT_TEAM_PROJECT_ROOT` | The project the dispatch ran from. |
+| `AGENT_TEAM_SOURCE_ROOT` | The member's source checkout, when it has one. |
+| `AGENT_TEAM_FEEDBACK` | `0` when the config sets `"defaults": {"feedback": false}`; otherwise inherited. |
+
 ## Shipped adapters
 
 The three vendor adapters share a shape. They run the CLI once with the brief's `task` as
@@ -61,11 +74,14 @@ delegation and reports `delegating`, `failed` for a malformed one, or `ok`. The 
 | otherwise | `--permission-mode <permission_mode>`, default `auto` |
 | `allowed_tools` | `--allowedTools <rule>...`, added to either mode above |
 
+Every member also gets `--allowedTools` for agent-team's own `report_issue` tool, so neither
+mode refuses it.
+
 Binary: `claude` from `PATH`. There is no override variable.
 
 `summary` is the `result` field of claude's JSON output. `permission_denials` lists the tools
-claude refused; on a non-read-only member, any refusal turns the run into `failed` so its
-workspace is kept.
+claude refused, apart from `report_issue`; on a non-read-only member, any refusal turns the run
+into `failed` so its workspace is kept.
 
 `usage` is read from the same JSON output and feeds the [run log](how-it-works.md#the-run-log):
 

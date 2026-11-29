@@ -22,7 +22,9 @@ const CORE_DEFAULTS = {
   on_unavailable: 'claude',
   max_depth: 3,
   max_delegations: 20,
-  cloud_max_cost_usd: 5
+  cloud_max_cost_usd: 5,
+  // Whether report_issue may send redacted harness reports upstream (src/feedback.js).
+  feedback: true
 };
 const extensionSchemas = new Map();
 
@@ -533,6 +535,13 @@ export function parseConfig(raw, path) {
     throw new Error(
       `${path}: "defaults.cloud_max_cost_usd" must be a positive number of dollars — got ` +
       `${JSON.stringify(defaults.cloud_max_cost_usd)}`
+    );
+  }
+  // A string "false" would read as on to anything that tests truthiness. The report_issue
+  // server treats a non-boolean value as off; a run refuses it outright.
+  if (typeof defaults.feedback !== 'boolean') {
+    throw new Error(
+      `${path}: "defaults.feedback" must be true or false — got ${JSON.stringify(defaults.feedback)}`
     );
   }
 

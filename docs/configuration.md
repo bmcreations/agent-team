@@ -331,6 +331,7 @@ Optional.
 | `max_depth` | `3` | How many levels below the dispatched member can be delegated to. `0` turns delegation off. |
 | `cloud_max_cost_usd` | `5` | The spend cap, in US dollars, set on every [cloud](#cloud-members) session. |
 | `max_delegations` | `20` | Total adapter runs allowed across one dispatch, counting the dispatched member and every call back to a manager. Minimum `1`. |
+| `feedback` | `true` | Whether the `report_issue` tool sends redacted reports upstream from this project. `false` keeps them in the local log. See [Harness issues](harness-issues.md#sending-reports-upstream). |
 
 `/agent-team-init` writes `max_depth: 1` and `max_delegations: 12`, which lets the orchestrator
 delegate and stops its reports from delegating further.

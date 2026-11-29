@@ -12,6 +12,12 @@ const sub = process.argv[2];
 // --permission-mode comment in `run`).
 const READ_ONLY_DENIED_TOOLS = ['Edit', 'Write', 'NotebookEdit'];
 
+// agent-team's own report_issue tool (channel/feedback.js), as Claude Code names a plugin's
+// MCP tool: mcp__plugin_<plugin>_<server>__<tool>, hyphen kept (the init message of a session
+// with this plugin loaded lists it so). Allowed for every member, or dontAsk and auto would
+// refuse it, and a refused call fails a workspace member.
+const FEEDBACK_TOOLS = ['mcp__plugin_agent-team_feedback__report_issue'];
+
 // How much diff text to keep verbatim in the report. Anything past this is truncated, but
 // the truncation is signaled explicitly (diff_truncated / diff_full_length) rather than
 // silently dropped.
@@ -182,9 +188,8 @@ if (sub === 'probe') {
     }
     // The member's own permission rules (config "allowed_tools"), on top of the user's
     // allowlist: how a read-only reviewer is let run `npm test` in its clone.
-    if (Array.isArray(brief.allowed_tools) && brief.allowed_tools.length > 0) {
-      args.push('--allowedTools', ...brief.allowed_tools);
-    }
+    const allowed = Array.isArray(brief.allowed_tools) ? brief.allowed_tools : [];
+    args.push('--allowedTools', ...allowed, ...FEEDBACK_TOOLS);
 
     // reflect's SessionStart hook finds a project's lessons from the session's cwd, and from a
     // clone in the cache with no origin it cannot reach a hub index. REFLECT_ROOT points it at
@@ -234,7 +239,8 @@ if (sub === 'probe') {
       try {
         const envelope = JSON.parse(r.stdout.toString());
         summary = envelope.result ?? '';
-        denied = (envelope.permission_denials ?? []).map((d) => d.tool_name);
+        denied = (envelope.permission_denials ?? []).map((d) => d.tool_name)
+          .filter((t) => !FEEDBACK_TOOLS.includes(t));
         usage = usageFrom(envelope);
       } catch { summary = r.stdout.toString().slice(0, 4000); }
 

@@ -168,8 +168,16 @@ export function collectTreeIssues(node, out = [], seen = new Set()) {
 }
 
 // One line per issue. A record that cannot be written still leaves the run's result intact,
-// as with the run log.
+// as with the run log. A member that reported an issue with the report_issue tool during
+// this run already has a line for it; the same kind in its harness_issues block is not
+// written again.
 export function recordIssues(issues, { runId = null, project = null, at = new Date() } = {}) {
+  if (runId && issues.some((i) => i.source === 'member')) {
+    const viaTool = new Set(readIssues()
+      .filter((r) => r.via === 'report_issue' && r.run_id === runId)
+      .map((r) => `${r.member}\0${r.kind}`));
+    issues = issues.filter((i) => i.source !== 'member' || !viaTool.has(`${i.member ?? null}\0${i.kind}`));
+  }
   if (issues.length === 0) return [];
   const lines = issues.map((i) => ({
     v: ISSUES_VERSION,

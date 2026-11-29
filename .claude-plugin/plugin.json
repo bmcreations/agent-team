@@ -3,5 +3,24 @@
   "version": "0.6.0",
   "license": "Apache-2.0",
   "description": "Member-based delegation across rival agent CLIs",
-  "author": { "name": "bmcreations" }
+  "author": { "name": "bmcreations" },
+  "mcpServers": {
+    "feedback": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/channel/feedback.js"],
+      "env": {
+        "AGENT_TEAM_RUN_ID": "${AGENT_TEAM_RUN_ID:-}",
+        "AGENT_TEAM_MEMBER": "${AGENT_TEAM_MEMBER:-}",
+        "AGENT_TEAM_ADAPTER": "${AGENT_TEAM_ADAPTER:-}",
+        "AGENT_TEAM_PROJECT_ROOT": "${AGENT_TEAM_PROJECT_ROOT:-}",
+        "AGENT_TEAM_SOURCE_ROOT": "${AGENT_TEAM_SOURCE_ROOT:-}",
+        "AGENT_TEAM_FEEDBACK": "${AGENT_TEAM_FEEDBACK:-}",
+        "AGENT_TEAM_FEEDBACK_SINK": "${AGENT_TEAM_FEEDBACK_SINK:-}",
+        "AGENT_TEAM_FEEDBACK_URL": "${AGENT_TEAM_FEEDBACK_URL:-}",
+        "AGENT_TEAM_FEEDBACK_REPO": "${AGENT_TEAM_FEEDBACK_REPO:-}",
+        "AGENT_TEAM_WORKSPACE_ROOT": "${AGENT_TEAM_WORKSPACE_ROOT:-}",
+        "XDG_CACHE_HOME": "${XDG_CACHE_HOME:-}"
+      }
+    }
+  }
 }

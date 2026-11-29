@@ -10,7 +10,8 @@ import { createWorkspace, pruneWorkspace, runLogPath, mainCheckoutRoot } from '.
 import { buildBrief, loadDialect } from './brief.js';
 import { runAdapter, DEFAULT_TIMEOUT_MS } from './adapter.js';
 import {
-  takeMemberIssues, detectRoundIssues, detectSetupIssues, harnessIssue, collectTreeIssues, recordIssues
+  takeMemberIssues, detectRoundIssues, detectSetupIssues, harnessIssue, collectTreeIssues, recordIssues,
+  readIssues
 } from './issues.js';
 
 export const adapterPath = (dir, agent) => join(dir, agent);
@@ -42,10 +43,16 @@ export async function dispatch({
   const startedAt = new Date();
   // Joins this run's line in the run log to its lines in the issues log.
   const runId = randomBytes(4).toString('hex');
+  // Every member's process gets the run id and the project, and, when the config turns
+  // feedback off, AGENT_TEAM_FEEDBACK=0, which the report_issue server checks first.
+  const runEnv = {
+    ...env, AGENT_TEAM_RUN_ID: runId, AGENT_TEAM_PROJECT_ROOT: resolve(projectRoot),
+    ...(config.defaults.feedback === false ? { AGENT_TEAM_FEEDBACK: '0' } : {})
+  };
   try {
     let result = await runMember({
       config, projectRoot, member, task, adapterDir,
-      assignments: { ...assignments }, skillsDir, env, timeoutMs, budget, depth: 0,
+      assignments: { ...assignments }, skillsDir, env: runEnv, timeoutMs, budget, depth: 0,
       teams: teamKeys(projectRoot), originRoot: projectRoot, preresolved
     });
     // A manager that answers without delegating, or a tree of read-only members, changes
@@ -61,7 +68,11 @@ export async function dispatch({
     // member's own stay on its node, which is what the run log keeps; the root's field is
     // replaced by the run's.
     const tree = runNode(result);
-    const issues = recordIssues(collectTreeIssues(result), { runId, project: resolve(projectRoot), at: startedAt });
+    // Issues members filed with report_issue during the run are in the log already.
+    const issues = [
+      ...recordIssues(collectTreeIssues(result), { runId, project: resolve(projectRoot), at: startedAt }),
+      ...readIssues().filter((r) => r.via === 'report_issue' && r.run_id === runId)
+    ];
     result = { ...result, run_id: runId, harness_issues: issues.map(({ project: _, ...i }) => i) };
     recordRun(projectRoot, startedAt, task, tree, runId);
     return result;
@@ -520,8 +531,14 @@ export async function runMember({ preresolved = null, ...ctx }) {
         depth, maxDepth, priorResults, cloud, session, sourceRoot
       });
 
+      // Who is running, for agent-team's report_issue tool in the member's session
+      // (src/feedback.js): it files the report under this run and member.
       result = await runAdapter(adapterPath(adapterDir, resolved.agent), 'run', {
-        brief, timeoutMs, env, cwd: workspace.dir
+        brief, timeoutMs, cwd: workspace.dir,
+        env: {
+          ...env, AGENT_TEAM_MEMBER: member, AGENT_TEAM_ADAPTER: resolved.agent,
+          ...(sourceRoot ? { AGENT_TEAM_SOURCE_ROOT: sourceRoot } : {})
+        }
       });
       usage = addUsage(usage, result.usage);
       issues.push(...detectRoundIssues(result));

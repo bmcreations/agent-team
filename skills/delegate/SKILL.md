@@ -53,6 +53,10 @@ The command returns one JSON object. Report to the user:
   user's repo: one line each with its `kind` and `suggested_fix`. They are already logged;
   `agent-team issues` lists them across runs.
 
+If the command printed `agent-team: harness feedback is on.` on stderr, show the user that
+notice word for word. It is printed once, the first time, and says what agent-team sends
+upstream and how to turn it off.
+
 If the user asks how long it took, what it cost, or whether members used the advisor, point them
 to `/delegation`. Do not add those numbers up from the JSON yourself.
 
