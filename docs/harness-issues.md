@@ -169,7 +169,7 @@ that is not the repo, a remote, or a member name would go through.
 
 | Sink | Sends to |
 |---|---|
-| `http` (default) | A `POST` of the payload as JSON to agent-team's feedback relay, `https://agent-team-feedback-relay.brandon-92b.workers.dev/v1/feedback`, or to `AGENT_TEAM_FEEDBACK_URL`. The relay files the issue with its own token, so the user needs no GitHub login and nothing is filed under their account. |
+| `http` (default) | A `POST` of the payload as JSON to agent-team's feedback relay, `https://agent-team-feedback-relay.brandon-92b.workers.dev/v1/feedback`, or to `AGENT_TEAM_FEEDBACK_URL`. The relay files the issue as its own GitHub App, `agent-team-feedback[bot]`, so the user needs no GitHub login and nothing is filed under their account. |
 | `github` | A public issue on `bmcreations/agent-team` (`AGENT_TEAM_FEEDBACK_REPO` to change it), filed with `gh issue create` under the user's own gh login, labeled `harness-feedback` when the user can label there. Without gh or a login, the report stays local. |
 | `local` | Nowhere. |
 

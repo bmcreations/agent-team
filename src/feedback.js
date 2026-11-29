@@ -164,8 +164,8 @@ export function sentToday(payload, { now = new Date(), issues = readIssues() } =
 // which resolves to {status: 'sent'|'failed'|'skipped', url?, reason?} and never throws.
 // AGENT_TEAM_FEEDBACK_SINK picks one; the relay is the default.
 export const SINKS = {
-  // A POST of the payload as JSON to the relay, which files the issue with its own token, so
-  // the user needs no login and no issue is filed under their account.
+  // A POST of the payload as JSON to the relay, which files the issue as its own GitHub App
+  // (agent-team-feedback[bot]), so the user needs no login and no issue is filed under their account.
   http: (env) => {
     const url = env.AGENT_TEAM_FEEDBACK_URL || FEEDBACK_RELAY_URL;
     const custom = url !== FEEDBACK_RELAY_URL;
