@@ -49,6 +49,9 @@ The command returns one JSON object. Report to the user:
   overlapping entry) — confirm you meant them. Expected when a config is reused across projects.
 - `droppedSymlinks`, if present and non-empty — these tracked symlinks were removed from the
   workspace; if the member's task needed one, that is why it failed.
+- `harness_issues`, if present and non-empty — roadblocks in agent-team itself, not in the
+  user's repo: one line each with its `kind` and `suggested_fix`. They are already logged;
+  `agent-team issues` lists them across runs.
 
 If the user asks how long it took, what it cost, or whether members used the advisor, point them
 to `/delegation`. Do not add those numbers up from the JSON yourself.

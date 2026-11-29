@@ -9,6 +9,9 @@ import { resolveMember } from './resolve.js';
 import { createWorkspace, pruneWorkspace, runLogPath, mainCheckoutRoot } from './workspace.js';
 import { buildBrief, loadDialect } from './brief.js';
 import { runAdapter, DEFAULT_TIMEOUT_MS } from './adapter.js';
+import {
+  takeMemberIssues, detectRoundIssues, detectSetupIssues, harnessIssue, collectTreeIssues, recordIssues
+} from './issues.js';
 
 export const adapterPath = (dir, agent) => join(dir, agent);
 
@@ -37,6 +40,8 @@ export async function dispatch({
   const config = loadConfig(projectRoot);
   const budget = { runs: config.defaults.max_delegations };
   const startedAt = new Date();
+  // Joins this run's line in the run log to its lines in the issues log.
+  const runId = randomBytes(4).toString('hex');
   try {
     let result = await runMember({
       config, projectRoot, member, task, adapterDir,
@@ -52,12 +57,22 @@ export async function dispatch({
           `in it produced a diff. Summary: ${result.summary ?? ''}`
       };
     }
-    recordRun(projectRoot, startedAt, task, runNode(result));
+    // The whole tree's harness issues, on the result as well as in the issues log. Each
+    // member's own stay on its node, which is what the run log keeps; the root's field is
+    // replaced by the run's.
+    const tree = runNode(result);
+    const issues = recordIssues(collectTreeIssues(result), { runId, project: resolve(projectRoot), at: startedAt });
+    result = { ...result, run_id: runId, harness_issues: issues.map(({ project: _, ...i }) => i) };
+    recordRun(projectRoot, startedAt, task, tree, runId);
     return result;
   } catch (err) {
+    // A throw (a member that cannot be resolved, a skill file that is missing) is a harness
+    // roadblock too: the run never got to the member's work.
+    recordIssues([{ ...harnessIssue('dispatch_error', err.message), member, adapter: null }],
+      { runId, project: resolve(projectRoot), at: startedAt });
     recordRun(projectRoot, startedAt, task, {
       member, status: 'failed', summary: clip(err.message, 300), depth: 0, delegated: []
-    });
+    }, runId);
     throw err;
   }
 }
@@ -72,16 +87,19 @@ function runNode(r) {
     agent: r.agent ?? null, model: r.model ?? null, advisor: r.advisor ?? null,
     status: r.status, summary: clip(r.summary, 300), depth: r.depth ?? 0,
     elapsed_ms: r.elapsed_ms ?? null, usage: r.usage ?? null,
+    ...(r.harness_issues?.length
+      ? { harness_issues: r.harness_issues.map((i) => ({ kind: i.kind, source: i.source, message: clip(i.message, 200) })) }
+      : {}),
     delegated: (r.delegated ?? []).map(runNode)
   };
 }
 
 // A run that cannot be logged still returns its result: the log is for the report, and a
 // read-only cache directory must not fail the delegation it describes.
-function recordRun(projectRoot, startedAt, task, tree) {
+function recordRun(projectRoot, startedAt, task, tree, runId = null) {
   const path = runLogPath(projectRoot);
   const line = JSON.stringify({
-    v: 1, at: startedAt.toISOString(), project: resolve(projectRoot), task: clip(task, 200), tree
+    v: 1, at: startedAt.toISOString(), run_id: runId, project: resolve(projectRoot), task: clip(task, 200), tree
   });
   try {
     mkdirSync(dirname(path), { recursive: true });
@@ -455,6 +473,10 @@ export async function runMember({ preresolved = null, ...ctx }) {
   const { resolved, caps } = preresolved ?? await resolveCaps(ctx);
   const { dialectText, skillText, workspace, cloud, session, unmatchedDenyPaths, droppedSymlinks } =
     prepareMember(ctx, { resolved, caps });
+  // This member's harness issues (src/issues.js), gathered round by round like usage, since
+  // each round's result replaces the last.
+  const issues = detectSetupIssues({ warning: resolved.warning, unmatchedDenyPaths, droppedSymlinks });
+  let rounds = 0;
   // The checkout the clone was built from, which for another team's member is that team's.
   // Cloud, session and none members have no clone here, and a GitHub-named team no checkout.
   const sourceRoot = projectRoot && (workspace.kind === 'read-only' || workspace.kind === 'workspace')
@@ -484,9 +506,13 @@ export async function runMember({ preresolved = null, ...ctx }) {
     for (;;) {
       if (budget.runs <= 0) {
         result = { status: 'failed', summary: `delegation budget exhausted (max_delegations)` };
+        issues.push(harnessIssue('delegation_budget_exhausted',
+          `max_delegations (${config.defaults.max_delegations}) ran out before this member's ` +
+          `${rounds === 0 ? 'first' : 'next'} round, at depth ${depth}`));
         break;
       }
       budget.runs -= 1;
+      rounds += 1;
 
       const brief = buildBrief({
         resolved, task, cwd: workspace.dir, denyPaths: config.deny_paths,
@@ -498,6 +524,10 @@ export async function runMember({ preresolved = null, ...ctx }) {
         brief, timeoutMs, env, cwd: workspace.dir
       });
       usage = addUsage(usage, result.usage);
+      issues.push(...detectRoundIssues(result));
+      const taken = takeMemberIssues(result);
+      issues.push(...taken.issues);
+      if (taken.summary !== result.summary) result = { ...result, summary: taken.summary };
 
       if (result.status !== 'delegating') break;
 
@@ -558,6 +588,7 @@ export async function runMember({ preresolved = null, ...ctx }) {
       member, agent: resolved.agent, model: resolved.model, advisor: resolved.advisor,
       usage, elapsed_ms: Date.now() - started, warning: resolved.warning,
       workspace, unmatchedDenyPaths, droppedSymlinks, depth, delegated,
+      harness_issues: issues,
       ...(cloud ? { cloud } : {}),
       ...(session ? { session } : {})
     };

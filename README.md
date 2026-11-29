@@ -83,6 +83,8 @@ node ~/.claude/plugins/cache/agent-team/agent-team/<version>/bin/agent-team.js o
   rules.
 - [How it works](docs/how-it-works.md): workspaces, delegation, fallback, the result
   a run returns, and the run log behind `/delegation`.
+- [Harness issues](docs/harness-issues.md): the log of problems members hit in agent-team
+  itself, `agent-team issues`, and the line format for tools that read it.
 - [Adapters](docs/adapters.md): the contract a vendor adapter implements, each shipped
   adapter's flags, and the conformance suite.
 - [Extensions](docs/extensions.md): add verbs, claim delegations, and add config keys from a module

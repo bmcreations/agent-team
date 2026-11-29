@@ -14,7 +14,7 @@ Run the report for the current project. It also includes runs that an installed 
 node "${CLAUDE_PLUGIN_ROOT}/bin/agent-team.js" report $ARGUMENTS
 ```
 
-Show the output to the user in a code block, unchanged. Then add at most two sentences on anything that stands out: a failed or timed-out member, a member far costlier than the rest, or advisor calls at zero for a member that has an advisor set.
+Show the output to the user in a code block, unchanged. Then add at most two sentences on anything that stands out: a failed or timed-out member, a member far costlier than the rest, advisor calls at zero for a member that has an advisor set, or a harness issue listed under the table (`agent-team issues` groups them across runs).
 
 Do not:
 - Recompute or reformat the table.

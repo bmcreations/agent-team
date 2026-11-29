@@ -7,6 +7,7 @@ import { dispatch } from '../src/dispatch.js';
 import { loadConfig } from '../src/config.js';
 import { renderOrg } from '../src/org.js';
 import { allRuns, renderReport } from '../src/report.js';
+import { readIssues, renderIssues, recordIssues, harnessIssue } from '../src/issues.js';
 import { askSession, listChannels, pickSession, START_COMMAND } from '../src/channel.js';
 import {
   loadExtensions, mergeOptions, extensionUsage, findCommand, routeDelegation, extensionRuns
@@ -44,7 +45,8 @@ const { values, positionals, tokens } = parseArgs({
     'expect-changes': { type: 'boolean', default: false },
     session: { type: 'string' },
     all: { type: 'boolean', default: false },
-    json: { type: 'boolean', default: false }
+    json: { type: 'boolean', default: false },
+    kind: { type: 'string' }
   }, extensions)
 });
 
@@ -52,6 +54,7 @@ const USAGE =
   'usage: agent-team --member <member> --task <text> [--project <dir>] [--timeout <sec>] [--expect-changes]\n' +
   '       agent-team org [--project <dir>]\n' +
   '       agent-team report [--project <dir>] [--all] [--json]\n' +
+  '       agent-team issues [--kind <kind>] [--json]\n' +
   '       agent-team channel enable|disable [--project <dir>]\n' +
   '       agent-team channel list [--json]\n' +
   '       agent-team channel ask --task <text> [--session <id>] [--project <dir>] [--timeout <sec>]\n' +
@@ -80,6 +83,21 @@ if (positionals[0] === 'report') {
     const out = values.json
       ? JSON.stringify(values.all ? allRuns(values.project, { extra }) : allRuns(values.project, { extra }).slice(-1), null, 2)
       : renderReport(values.project, { all: values.all, extra });
+    process.stdout.write(out + '\n');
+    process.exit(0);
+  } catch (err) {
+    fail(err);
+  }
+}
+
+// Harness issues from every project (src/issues.js, docs/harness-issues.md): one row per
+// kind, or every issue of one kind. --json prints the records, one per issue, current state.
+if (positionals[0] === 'issues') {
+  try {
+    const issues = readIssues();
+    const out = values.json
+      ? JSON.stringify(values.kind ? issues.filter((i) => i.kind === values.kind) : issues, null, 2)
+      : renderIssues(issues, { kind: values.kind ?? null });
     process.stdout.write(out + '\n');
     process.exit(0);
   } catch (err) {
@@ -150,6 +168,11 @@ if (command) {
 }
 
 if (!values.member || !values.task) {
+  // A caller that runs a command this version does not have (a client still on a verb that
+  // was removed) never reaches a member, so this is the only place it can be seen.
+  if (positionals[0]) {
+    recordIssues([{ ...harnessIssue('unknown_command', `agent-team ${positionals[0]}: no such command; exited 2 with the usage text`), member: null, adapter: null }]);
+  }
   process.stderr.write(USAGE);
   process.exit(2);
 }

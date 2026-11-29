@@ -24,7 +24,10 @@ on an unknown subcommand.
 A `run` result needs `status`, one of `ok`, `failed`, `timeout` or `delegating`, and on `ok`,
 a string `summary`. An optional `usage` object is copied into the run log; only the claude
 adapter sets it, so codex and grok members show `—` in the report. `delegating` also needs `delegations`; see
-[Delegation](how-it-works.md#delegation). Everything else in the object is passed through to
+[Delegation](how-it-works.md#delegation). Two optional fields feed the
+[issues log](harness-issues.md): `timed_out: true` on a `failed` result says the vendor CLI hit
+the adapter's own timer, and a `harness_issues` array of `{kind, tried, blocked, fix}` reports
+roadblocks in agent-team the adapter saw. Everything else in the object is passed through to
 the caller. The brief's fields are listed in [The brief](how-it-works.md#the-brief).
 
 `tool_dialect` names a file in `references/`: `codex` loads `references/codex-tools.md` and

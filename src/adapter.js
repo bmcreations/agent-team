@@ -15,7 +15,7 @@ export function runAdapter(execPath, subcommand, {
         cwd
       });
     } catch (e) {
-      resolve({ status: 'failed', summary: `could not spawn adapter: ${e.message}`, stderr: '' });
+      resolve({ status: 'failed', summary: `could not spawn adapter: ${e.message}`, adapter_failure: 'spawn', stderr: '' });
       return;
     }
 
@@ -44,7 +44,7 @@ export function runAdapter(execPath, subcommand, {
     child.stderr.on('data', (d) => { err += d; });
 
     child.on('error', (e) => {
-      finish({ status: 'failed', summary: `could not spawn adapter: ${e.message}`, stderr: err });
+      finish({ status: 'failed', summary: `could not spawn adapter: ${e.message}`, adapter_failure: 'spawn', stderr: err });
     });
 
     child.on('close', (code) => {
@@ -56,7 +56,7 @@ export function runAdapter(execPath, subcommand, {
         });
       }
       if (code !== 0) {
-        return finish({ status: 'failed', summary: `adapter exited ${code}`, stderr: err });
+        return finish({ status: 'failed', summary: `adapter exited ${code}`, adapter_failure: 'exit', exit_code: code, stderr: err });
       }
 
       const lines = out.trim().split('\n').filter(Boolean);
@@ -71,6 +71,7 @@ export function runAdapter(execPath, subcommand, {
           finish({
             status: 'failed',
             summary: 'adapter emitted JSON that is not an object',
+            adapter_failure: 'not_object',
             raw: last,
             stderr: err
           });
@@ -81,6 +82,7 @@ export function runAdapter(execPath, subcommand, {
         finish({
           status: 'failed',
           summary: 'adapter emitted non-JSON on stdout',
+          adapter_failure: 'non_json',
           raw: out.slice(0, 2000),
           stderr: err
         });

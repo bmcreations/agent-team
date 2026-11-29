@@ -1,0 +1,21 @@
+{
+  "_about": "Roadblocks members hit in one orchestrator run, written the way the brief asks a member to report them. Each has the kind dispatch would detect on its own, or null when only the member can see it.",
+  "seeds": [
+    { "detected_as": "delegation_budget_exhausted",
+      "report": { "kind": "delegation_budget_exhausted", "tried": "Delegated the iOS and Android tasks to their teams from the root run.", "blocked": "The root run stopped on \"delegation budget exhausted (max_delegations)\": the iOS team spent the budget, so Android never ran.", "fix": "Give each team its own budget instead of min(parent remaining, team cap) in dispatch.js." } },
+    { "detected_as": "member_timeout",
+      "report": { "kind": "member_timeout", "tried": "Ran three explorers over the repository.", "blocked": "All three hit the hard-coded 900s timeout in adapter.js.", "fix": "Add a per-member timeout key to agent-team.json." } },
+    { "detected_as": "dropped_symlinks",
+      "report": { "kind": "dropped_symlinks", "tried": "Used the project's skills from the root workspace.", "blocked": "7 tracked skill symlinks were dropped from the workspace.", "fix": "Keep symlinks whose target stays in the repo and outside deny_paths." } },
+    { "detected_as": "unmatched_deny_paths",
+      "report": { "kind": "unmatched_deny_paths", "tried": "Shared one agent-team.json across several repos.", "blocked": "deny_paths entries matched nothing in every repo, so every member printed the same warning.", "fix": "Warn once per run, not once per member." } },
+    { "detected_as": "unknown_command",
+      "report": { "kind": "acp_command_missing", "tried": "Started the agent-team ACP provider, which runs `agent-team acp`.", "blocked": "agent-team has no acp command; it exits 2 before the session opens.", "fix": "Restore the acp command or alias it to its replacement." } },
+    { "detected_as": "dispatch_error",
+      "report": { "kind": "skill_resolution", "tried": "Bound a project skill to a member with \"skill\".", "blocked": "Member skills only resolve from the plugin's own skills dir (bin/agent-team.js:142).", "fix": "Look up project and plugin skills too." } },
+    { "detected_as": "dispatch_error",
+      "report": { "kind": "distinct_from_providers", "tried": "Set distinct_from on two members that run on the same provider with different models.", "blocked": "distinct_from compares providers (src/resolve.js:32), so with one provider it can never pass.", "fix": "Compare provider and model." } },
+    { "detected_as": null,
+      "report": { "kind": "branch_naming", "tried": "Opened a PR from a workspace worker branch.", "blocked": "Worker branches are named agent-team/<member>-<id>, which breaks conventional branch naming.", "fix": "Let the config set a branch name template." } }
+  ]
+}

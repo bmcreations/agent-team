@@ -125,7 +125,10 @@ prompted with, built from these sections in order, each present only when it app
 4. The bound skill's `SKILL.md`, from `skill`.
 5. `# Delegating`, for a member with reports.
 6. `# Results from your reports`, when the member is called back after delegating.
-7. `# Task`.
+7. `# Advisor`, for a claude member with `advisor` set.
+8. `# Harness issues`, always. It asks the member to end its final answer with a
+   `harness_issues` block when agent-team got in its way. See [Harness issues](harness-issues.md).
+9. `# Task`.
 
 The brief also carries `cwd`, `read_only`, `deliverable`, `output_path`, `model`, `effort`,
 `advisor`, `permission_mode`, `timeout_s`, `deny_paths`, `reports`, `can_delegate`, `depth`,
@@ -220,6 +223,8 @@ Config errors and dispatcher refusals come back in the same shape,
 | `usage` | claude adapter | Duration, turns, cost, per-model tokens and advisor calls. A manager's rounds are summed. See [claude](adapters.md#claude). |
 | `elapsed_ms` | dispatcher | Wall time for the member, including the reports it waited on. |
 | `delegated` | dispatcher | Full results of every report that ran, in order. |
+| `harness_issues` | dispatcher | Problems with agent-team itself that the run hit, from the members and from dispatch. On the top-level result, the whole tree's; on a report's result, its own. See [Harness issues](harness-issues.md). |
+| `run_id` | dispatcher | Top-level result only. Joins the run log line to its lines in the issues log. |
 
 The adapter is killed, with its whole process group, when `--timeout` expires (900 seconds by
 default), and the result is `status: "timeout"`.
@@ -236,9 +241,11 @@ Another team's runs are logged in the dispatching project's log, nested under th
 member, whose row shows `team` in the model column. They are not also written to the other
 project's log.
 
-A line holds `v`, `at` (when the dispatch started), `project`, `task` (first 200
+A line holds `v`, `at` (when the dispatch started), `run_id`, `project`, `task` (first 200
 characters) and `tree`. Each node of `tree` keeps `member`, `agent`, `model`, `advisor`,
-`status`, `summary` (first 300 characters), `depth`, `elapsed_ms`, `usage` and `delegated`.
+`status`, `summary` (first 300 characters), `depth`, `elapsed_ms`, `usage` and `delegated`,
+plus `harness_issues` (`kind`, `source`, the first 200 characters of `message`) when the
+member hit any. The full issues are in the [issues log](harness-issues.md).
 Diffs, stderr and workspace paths are left out. A dispatch that throws, for example on a
 config error, is logged as a `failed` node. If the log cannot be written, the run still
 returns its result and a warning goes to stderr.
@@ -254,7 +261,8 @@ row are that member's own; `elapsed` includes the reports it waited on. `--all` 
 per-member totals: runs, failures (any status other than `ok`), median elapsed, total cost,
 and runs that called the advisor out of runs whose transcript could be read. A manager whose
 rounds mixed a readable and an unreadable transcript counts as readable, so the advisor rate is
-approximate. `--json` prints the raw records.
+approximate. `--json` prints the raw records. A run that hit harness issues lists them under
+its table; `agent-team issues` groups them across every run and project.
 
 Only delegations started through agent-team are logged. A member played by your own
 interactive session, usually the orchestrator, never appears.
