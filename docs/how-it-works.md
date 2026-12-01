@@ -209,6 +209,7 @@ Config errors and dispatcher refusals come back in the same shape,
 
 | Field | From | Meaning |
 |---|---|---|
+| `config_source` | dispatcher | Which local project config supplied the members. See [Configuration](configuration.md#which-config-a-worktree-uses). |
 | `status` | adapter | `ok`, `failed`, or `timeout`. The dispatcher turns every `delegating` answer into more runs or a failure. |
 | `summary` | adapter | The member's answer, or why the run failed. |
 | `member`, `agent` | dispatcher | Who was asked and which agent actually ran it. |

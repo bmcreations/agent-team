@@ -25,7 +25,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 // produces, on stdout, not as a raw Node stack trace on stderr with empty stdout. The
 // message is kept; the stack is dropped.
 function fail(err) {
-  process.stdout.write(JSON.stringify({ status: 'failed', summary: err.message }, null, 2) + '\n');
+  process.stdout.write(JSON.stringify({ status: 'failed', summary: err.message, config_source: err.config_source }, null, 2) + '\n');
   process.exit(1);
 }
 
