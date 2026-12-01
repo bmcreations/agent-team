@@ -31,6 +31,8 @@ export const HARNESS_KINDS = {
     "Report why the configured agent was unavailable (its probe output), not only that it fell back.",
   adapter_exit:
     'Have the adapter print a JSON failure that names the cause instead of exiting without one.',
+  usage_limit:
+    "Run the member's fallback agent when its vendor's usage limit is spent, as dispatch does when the probe fails; the probe does not check the limit.",
   dispatch_error:
     'Turn this error into a clear member failure, or document what the configuration must look like to avoid it.',
   unknown_command:
@@ -123,6 +125,10 @@ export function detectRoundIssues(result) {
   } else if (typeof result.adapter_failure === 'string') {
     issues.push(harnessIssue('adapter_exit', result.summary ?? 'the adapter failed',
       result.stderr ? { stderr_tail: String(result.stderr).slice(-500) } : null));
+  } else if (typeof result.usage_limit?.message === 'string') {
+    const retryAt = result.usage_limit.retry_at;
+    issues.push(harnessIssue('usage_limit', result.usage_limit.message,
+      typeof retryAt === 'string' ? { retry_at: retryAt } : null));
   }
   const denied = Array.isArray(result.permission_denials)
     ? result.permission_denials.filter((t) => typeof t === 'string') : [];
