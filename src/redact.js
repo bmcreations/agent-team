@@ -76,8 +76,8 @@ let ownFilesCache = null;
 // report may name them ("bin/agent-team.js:142"), and they are what a fix would touch.
 export function ownFiles(root = PLUGIN_ROOT) {
   if (ownFilesCache && ownFilesCache.root === root) return ownFilesCache;
-  const paths = new Set(['.claude/agent-team.json', 'agent-team.json', 'issues.jsonl', 'runs.jsonl']);
-  const names = new Set(['agent-team.json', 'issues.jsonl', 'runs.jsonl']);
+  const paths = new Set(['.agent-team.json', '.claude/agent-team.json', 'agent-team.json', 'issues.jsonl', 'runs.jsonl']);
+  const names = new Set(['.agent-team.json', 'agent-team.json', 'issues.jsonl', 'runs.jsonl']);
   const walk = (dir, depth) => {
     let entries;
     try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }

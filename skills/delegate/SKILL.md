@@ -12,7 +12,7 @@ Run the task through the project's member configuration rather than picking an a
 
 ## Step 1 — check the project is configured
 
-Read `.claude/agent-team.json`. If it is missing, stop and tell the user to run `/agent-team-init`.
+Read `.agent-team.json`. If it is missing, stop and tell the user to run `/agent-team-init`.
 
 ## Step 2 — write the task as the whole job
 

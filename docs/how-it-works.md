@@ -3,7 +3,7 @@
 `/delegate <member> <task>` runs `bin/agent-team.js --member <member> --task <task>` in the
 project. One dispatch does the following for the named member:
 
-1. Load and validate `.claude/agent-team.json`.
+1. Load and validate `.agent-team.json`.
 2. Resolve which agent runs the member, falling back if its CLI is missing.
 3. Build a workspace for the member.
 4. Build a brief and hand it to that agent's adapter.

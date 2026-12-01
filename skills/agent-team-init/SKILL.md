@@ -1,6 +1,6 @@
 ---
 name: agent-team-init
-description: Use when setting up agent-team in a project for the first time — writes .claude/agent-team.json with a starter member table and a seeded denylist.
+description: Use when setting up agent-team in a project for the first time — writes .agent-team.json with a starter member table and a seeded denylist.
 user-invocable: true
 allowed-tools: [Bash, Read, Write, Glob]
 ---
@@ -9,7 +9,10 @@ allowed-tools: [Bash, Read, Write, Glob]
 
 ## Step 1 — refuse to overwrite
 
-If `.claude/agent-team.json` exists, show it and stop. Ask before changing a working config.
+If `.agent-team.json` exists, show it and stop. Ask before changing a working config.
+
+If only `.claude/agent-team.json` exists, the project predates 0.7. Show it, offer
+`git mv .claude/agent-team.json .agent-team.json`, and stop.
 
 ## Step 2 — find what must never leave the repo
 

@@ -120,9 +120,9 @@ Sending is on by default. It is off when:
 
 - `AGENT_TEAM_FEEDBACK` is set to anything other than `1`, `true`, `on` or `yes`. `0` turns
   it off.
-- `.claude/agent-team.json` has `"defaults": {"feedback": false}`. Dispatch passes this on to
+- `.agent-team.json` has `"defaults": {"feedback": false}`. Dispatch passes this on to
   every member as `AGENT_TEAM_FEEDBACK=0`.
-- The project's `.claude/agent-team.json` exists but does not parse.
+- The project's `.agent-team.json` exists but does not parse.
 
 Nothing is sent until agent-team has shown its first-run notice. `agent-team` prints it on
 stderr, once, before the first delegation it runs with sending on, or on `agent-team feedback`.

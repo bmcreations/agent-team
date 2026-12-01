@@ -3,7 +3,23 @@ import { join } from 'node:path';
 import { buildOrg } from './org.js';
 import { parseGithubRepo } from './cloud.js';
 
-export const CONFIG_RELPATH = join('.claude', 'agent-team.json');
+// The config sits at the project root so a host other than Claude Code finds it where it
+// expects. Projects set up before 0.7 keep theirs under .claude/, which is still read.
+export const CONFIG_RELPATH = '.agent-team.json';
+export const LEGACY_CONFIG_RELPATH = join('.claude', 'agent-team.json');
+
+// The config file a project uses: the root one, else the legacy one, else null. Both present
+// is refused, since an edit to one would silently be ignored.
+export function findConfig(projectRoot) {
+  const current = join(projectRoot, CONFIG_RELPATH);
+  const legacy = join(projectRoot, LEGACY_CONFIG_RELPATH);
+  const hasCurrent = existsSync(current);
+  if (hasCurrent && existsSync(legacy)) {
+    throw new Error(`both ${current} and ${legacy} exist — keep ${CONFIG_RELPATH} and delete the other`);
+  }
+  if (hasCurrent) return current;
+  return existsSync(legacy) ? legacy : null;
+}
 
 // The adapter that runs a member as a Managed Agents session instead of a local CLI.
 export const CLOUD_AGENT = 'claude-cloud';
@@ -249,9 +265,9 @@ function validateTeamMember(m, name, path) {
 }
 
 export function loadConfig(projectRoot) {
-  const path = join(projectRoot, CONFIG_RELPATH);
-  if (!existsSync(path)) {
-    throw new Error(`no agent-team config at ${path} — run /agent-team-init`);
+  const path = findConfig(projectRoot);
+  if (!path) {
+    throw new Error(`no agent-team config at ${join(projectRoot, CONFIG_RELPATH)} — run /agent-team-init`);
   }
   let raw;
   try {

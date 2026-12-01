@@ -43,7 +43,7 @@ package and no `agent-team` command on `PATH`.
 In the project you want a team for:
 
 1. Run `/agent-team-init`. It searches the repository for credential-shaped paths, probes
-   which vendor CLIs are installed, and writes `.claude/agent-team.json` with an
+   which vendor CLIs are installed, and writes `.agent-team.json` with an
    orchestrator and four reports.
 2. Read the `deny_paths` it wrote. Anything missing from that list can be sent to a third
    party.

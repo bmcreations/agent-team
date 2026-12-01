@@ -78,6 +78,8 @@ export function deniedInCloud(tracked, denyPaths) {
     .map((p) => (Buffer.isBuffer(p) ? p.toString('utf8') : p));
 }
 
+const REMOTE_CONFIG_PATHS = ['.agent-team.json', '.claude/agent-team.json'];
+
 const ghBin = () => process.env.AGENT_TEAM_GH_BIN || 'gh';
 
 function gh(path) {
@@ -99,16 +101,36 @@ export function remoteTeamSource(repo, ref = null) {
       'cannot be checked against all of it'
     );
   }
-  const file = gh(`${base}/contents/.claude/agent-team.json?ref=${encodeURIComponent(branch)}`);
+  const paths = tree.tree.filter((e) => e.type === 'blob').map((e) => e.path);
+  // The same rule as findConfig in config.js (not imported: config.js imports this module).
+  const found = REMOTE_CONFIG_PATHS.filter((p) => paths.includes(p));
+  if (found.length > 1) {
+    throw new Error(`cloud team ${repo.key}: both ${found.join(' and ')} exist on "${branch}" — keep ${found[0]}`);
+  }
+  // Neither listed: ask for each in turn, so the error names the path a new config belongs at.
+  let configPath = found[0];
+  let file;
+  if (configPath) {
+    file = gh(`${base}/contents/${configPath}?ref=${encodeURIComponent(branch)}`);
+  } else {
+    for (const p of [...REMOTE_CONFIG_PATHS].reverse()) {
+      try {
+        file = gh(`${base}/contents/${p}?ref=${encodeURIComponent(branch)}`);
+        configPath = p;
+        break;
+      } catch (err) {
+        if (p === REMOTE_CONFIG_PATHS[0]) throw err;
+      }
+    }
+  }
   let raw;
   try {
     raw = JSON.parse(Buffer.from(file.content ?? '', file.encoding ?? 'base64').toString('utf8'));
   } catch (err) {
-    throw new Error(`cloud team ${repo.key}: .claude/agent-team.json on "${branch}": ${err.message}`);
+    throw new Error(`cloud team ${repo.key}: ${configPath} on "${branch}": ${err.message}`);
   }
-  const paths = tree.tree.filter((e) => e.type === 'blob').map((e) => e.path);
   return {
-    ref: branch, sha: null, raw,
+    ref: branch, sha: null, raw, configPath,
     tracked: Buffer.from(paths.length ? `${paths.join('\0')}\0` : '')
   };
 }

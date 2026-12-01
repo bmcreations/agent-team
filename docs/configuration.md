@@ -1,8 +1,12 @@
 # Configuration
 
-agent-team reads one file per project: `.claude/agent-team.json`. `/agent-team-init` writes a
+agent-team reads one file per project: `.agent-team.json`. `/agent-team-init` writes a
 starter version. `src/config.js` validates it every time a member is dispatched and refuses the
 whole file on the first error, naming the member and field.
+
+Projects set up before 0.7 have the config at `.claude/agent-team.json`. That path is still read
+when `.agent-team.json` is absent, for local projects and for teams named by GitHub repository.
+Having both is an error, so move the file with `git mv .claude/agent-team.json .agent-team.json`.
 
 ```json
 {
@@ -182,7 +186,7 @@ to it dispatches that project's entry member, with the task the manager wrote:
 | `reports_to` | no | As for any member. |
 | `charter`, `title` | no | Shown to this member's manager. The manager's brief lists each report's charter and says which reports are other teams. |
 
-Everything about how the other team runs comes from its own `.claude/agent-team.json`: its
+Everything about how the other team runs comes from its own `.agent-team.json`: its
 members, its `deny_paths`, and its `max_depth`. Fields such as `agent` or `isolation` on a
 `team` member are refused. A `team` member cannot have reports of its own; add them to the
 other team instead. `distinct_from` cannot name a `team` member, since it compares agents and
