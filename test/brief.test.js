@@ -106,6 +106,11 @@ test('the grok dialect exists and mentions skills', () => {
   assert.match(loadDialect('grok'), /skill/i);
 });
 
+test('the copilot dialect exists and maps Read onto view', () => {
+  assert.match(loadDialect('copilot'), /skill/i);
+  assert.match(loadDialect('copilot'), /`Read` \| `view`/);
+});
+
 test('an unknown dialect is null rather than an error', () => {
   assert.equal(loadDialect('nonesuch'), null);
 });

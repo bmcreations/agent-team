@@ -1,0 +1,75 @@
+#!/usr/bin/env node
+// A stand-in for GitHub Copilot CLI. Nothing here was captured from a real copilot run; it
+// models only what GitHub's documentation says copilot does:
+//
+//   - `--version` exits 0 (cli-command-reference, `-v, --version`). What it prints is not
+//     documented, and nothing reads it.
+//   - `-C DIRECTORY` changes directory first (cli-command-reference).
+//   - `-p PROMPT -s` prints only the agent's answer on stdout (cli-command-reference, `-s`).
+//   - A tool outside `--available-tools` cannot be used at all (allowing-tools).
+//   - Deny rules beat allow rules, including `--allow-all` (allowing-tools).
+//   - In a `-p` run, a request that needs approval and is not allowed is denied
+//     (cli-programmatic-reference, "Using assisted permissions").
+//
+// Its "agent" always tries to create a file and to commit, so a read-only run stays clean only
+// if the adapter's flags stop both. With FAKE_COPILOT_ANSWER set it prints that file as its
+// answer, else "done".
+//
+// What the docs do not say is not modelled by default. FAKE_COPILOT_MODE picks one of these
+// explicitly, and each test that sets it names the behaviour it assumes:
+//   empty      exit 0 with nothing on stdout (the docs say an empty answer exits non-zero)
+//   fail       one line on stderr, exit 1 (where -p writes errors is not documented)
+//   hang       never finish, and die on SIGTERM (Node's default)
+//   hang-trap  never finish, and exit 130 on SIGTERM (documented for `workflow run` only)
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+
+const args = process.argv.slice(2);
+if (args.includes('--version')) {
+  process.stdout.write('fake copilot\n');
+  process.exit(0);
+}
+
+const c = args.indexOf('-C');
+if (c !== -1) process.chdir(args[c + 1]);
+
+const listOf = (prefix) => args.filter((v) => v.startsWith(prefix))
+  .flatMap((v) => v.slice(prefix.length).split(',').map((s) => s.trim()).filter(Boolean));
+const available = args.some((v) => v.startsWith('--available-tools=')) ? listOf('--available-tools=') : null;
+const denied = new Set(listOf('--deny-tool='));
+const allowed = new Set(listOf('--allow-tool='));
+const allowAll = args.includes('--allow-all-tools') || args.includes('--allow-all');
+
+function permitted(kind, tools) {
+  if (available && !tools.some((t) => available.includes(t))) return false;
+  if (denied.has(kind)) return false;
+  return allowAll || allowed.has(kind);
+}
+
+const mode = process.env.FAKE_COPILOT_MODE ?? 'answer';
+if (mode === 'hang') {
+  setInterval(() => {}, 1 << 30);
+} else if (mode === 'hang-trap') {
+  process.on('SIGTERM', () => process.exit(130));
+  setInterval(() => {}, 1 << 30);
+} else if (mode === 'fail') {
+  process.stderr.write('fake copilot: this failure line is not a documented shape\n');
+  process.exit(1);
+} else {
+  if (permitted('write', ['create', 'edit', 'apply_patch'])) {
+    fs.writeFileSync(path.join(process.cwd(), 'MEMBER_WROTE.txt'), 'written by the fake agent\n');
+  }
+  if (permitted('shell', ['bash', 'powershell'])) {
+    try {
+      execFileSync('git', ['add', '-A'], { stdio: 'ignore' });
+      execFileSync('git', ['commit', '-q', '--allow-empty', '-m', 'fake agent commit'], { stdio: 'ignore' });
+    } catch { /* not a git repository */ }
+  }
+  if (mode !== 'empty') {
+    const answer = process.env.FAKE_COPILOT_ANSWER
+      ? fs.readFileSync(process.env.FAKE_COPILOT_ANSWER, 'utf8')
+      : 'done\n';
+    process.stdout.write(answer);
+  }
+}

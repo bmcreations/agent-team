@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildBrief } from '../src/brief.js';
 
-// test/claude-adapter.test.js checks the claude adapter's argv. codex and grok build theirs
-// separately, and each pins its sandbox on both branches because an unpinned run inherits
-// whatever the user's own CLI config says — so their argv gets its own coverage here.
+// test/claude-adapter.test.js checks the claude adapter's argv. codex, grok and copilot build
+// theirs separately, and each pins its sandbox on both branches because an unpinned run
+// inherits whatever the user's own CLI config says — so their argv gets its own coverage here.
 
 const ADAPTERS = [
   {
@@ -20,8 +20,21 @@ const ADAPTERS = [
     agent: 'grok', binEnv: 'AGENT_TEAM_GROK_BIN',
     model: ['-m'], effort: (level) => ['--reasoning-effort', level],
     sandbox: { readOnly: ['--sandbox', 'read-only'], workspace: ['--sandbox', 'workspace'] }
+  },
+  {
+    // Copilot has no read-only sandbox, so its read-only "pin" is the deny rule set; the
+    // copilot-only tests below check the rest of each branch.
+    agent: 'copilot', binEnv: 'AGENT_TEAM_COPILOT_BIN',
+    model: ['--model'], effort: (level) => [`--effort=${level}`],
+    sandbox: {
+      readOnly: ['--deny-tool=write,shell,url,memory'],
+      workspace: ['--allow-all-tools', '--sandbox', '--deny-tool=url']
+    }
   }
 ];
+
+// A flag written as `--name=value` is one argv slot; this finds it in either form.
+const hasFlag = (argv, name) => argv.some((v) => v === name || v.startsWith(`${name}=`));
 
 // Records its argv and REFLECT_ROOT to the file named by STUB_RECORD, writes codex's -o last-message file when
 // that flag is present, and prints an envelope carrying grok's `.text`, so each adapter takes
@@ -90,8 +103,8 @@ for (const a of ADAPTERS) {
     assert.ok(hasAdjacent(withEffort, a.effort('high')), JSON.stringify(withEffort));
 
     const without = argvFor(a, { effort: null });
-    const flag = a.effort('high')[0];
-    assert.equal(without.includes(flag), false, JSON.stringify(without));
+    const flag = a.effort('high')[0].split('=')[0];
+    assert.equal(hasFlag(without, flag), false, JSON.stringify(without));
   });
 
   test(`adapters/${a.agent}: the sandbox is pinned on both the read-only and the workspace branch`, () => {
@@ -136,4 +149,54 @@ test('adapters/grok: the prompt is passed as -p, not as a bare positional', () =
   const p = argv.indexOf('-p');
   assert.notEqual(p, -1, JSON.stringify(argv));
   assert.match(argv[p + 1], /# Task\n\nx$/);
+});
+
+const COPILOT = ADAPTERS[2];
+const BROAD_GRANTS = ['--allow-all', '--allow-all-tools', '--allow-all-paths', '--allow-all-urls', '--yolo'];
+
+test('adapters/copilot: the prompt is passed as -p, with -s and -C naming the workspace', () => {
+  const run = runFor(COPILOT, {});
+  const { argv } = run;
+  const p = argv.indexOf('-p');
+  assert.notEqual(p, -1, JSON.stringify(argv));
+  assert.match(argv[p + 1], /# Task\n\nx$/);
+  assert.ok(argv.includes('-s'), JSON.stringify(argv));
+  assert.ok(hasAdjacent(argv, ['-C', run.brief.cwd]), JSON.stringify(argv));
+});
+
+test('adapters/copilot: both branches turn off ask_user, auto-update, the built-in MCP servers and computer use', () => {
+  for (const isolation of ['read-only', 'workspace']) {
+    const argv = argvFor(COPILOT, { isolation, deliverable: isolation === 'workspace' ? 'diff' : 'review' });
+    for (const flag of ['--no-ask-user', '--no-auto-update', '--disable-builtin-mcps', '--disable-mcp-server=computer-use']) {
+      assert.ok(argv.includes(flag), `${isolation} is missing ${flag}: ${JSON.stringify(argv)}`);
+    }
+  }
+});
+
+// isolation: none and read-only both reach the adapter as read_only, and copilot has no
+// read-only sandbox to fall back on, so the permission flags are the whole guarantee.
+for (const isolation of ['read-only', 'none']) {
+  test(`adapters/copilot: isolation ${isolation} gets read tools only, shell and writes denied, and no blanket grant`, () => {
+    const run = runFor(COPILOT, { isolation, deliverable: 'review' });
+    assert.equal(run.brief.read_only, true, 'the brief must be read_only, or this proves nothing');
+    const { argv } = run;
+    assert.ok(argv.includes('--available-tools=view,glob,grep,rg'), JSON.stringify(argv));
+    assert.ok(argv.includes('--allow-tool=read'), JSON.stringify(argv));
+    assert.ok(argv.includes('--deny-tool=write,shell,url,memory'), JSON.stringify(argv));
+    for (const grant of BROAD_GRANTS) {
+      assert.equal(argv.includes(grant), false, `${grant} must not reach a read-only run: ${JSON.stringify(argv)}`);
+    }
+  });
+}
+
+test('adapters/copilot: a workspace run is allowed its tools inside the shell sandbox, without --allow-all', () => {
+  const argv = argvFor(COPILOT, { isolation: 'workspace' });
+  assert.ok(argv.includes('--allow-all-tools'), JSON.stringify(argv));
+  assert.ok(argv.includes('--sandbox'), JSON.stringify(argv));
+  assert.ok(argv.includes('--deny-tool=url'), JSON.stringify(argv));
+  // --allow-all would also lift copilot's path and URL checks.
+  for (const grant of ['--allow-all', '--allow-all-paths', '--allow-all-urls', '--yolo']) {
+    assert.equal(argv.includes(grant), false, JSON.stringify(argv));
+  }
+  assert.equal(hasFlag(argv, '--available-tools'), false, JSON.stringify(argv));
 });

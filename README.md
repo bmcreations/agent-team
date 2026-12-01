@@ -106,14 +106,16 @@ redactor replaces.
 
 ## Adapter status
 
-The runtime ships four adapters: claude, codex, grok, and mock. Two more are opt-in:
+The runtime ships five adapters: claude, codex, grok, copilot, and mock. Two more are opt-in:
 `claude-cloud` runs a member as a Managed Agents session, and the experimental `claude-session`
 hands a task to a Claude Code session already running on this machine
 ([Live session members](docs/configuration.md#live-session-members-experimental)). Each is checked against a
 conformance suite, but the suite accepts a graceful failure as conformant, so passing it
 proves the adapter honours the contract rather than that it works end to end. Codex has been
 exercised against a run that reached the model; grok has not, so its success-response parser
-is still unverified against a real payload.
+is still unverified against a real payload. Copilot has never been run at all: every flag in its
+adapter comes from GitHub's documentation, and its tests drive a fake built from those pages, not
+from a captured run.
 
 Two things to know about grok before routing a member to it. Its `--sandbox read-only`
 profile is what backs `isolation: read-only`, and it refuses to start when it cannot resolve
@@ -122,8 +124,16 @@ symlink. That is a failure closed, not open: the member's run fails rather than 
 unprotected. And its prompt must be passed with `-p`; a bare positional argument opens the
 interactive interface instead and dies outside a terminal with an error naming neither cause.
 
-The codex and grok adapters resolve their CLI from `PATH`, with `AGENT_TEAM_CODEX_BIN` and
-`AGENT_TEAM_GROK_BIN` as overrides. That override is not decoration — neither Codex nor Grok
+Copilot has no read-only sandbox, so `isolation: read-only` rests on copilot's own permission
+rules: the member sees only the read and search tools, and the write, shell, URL and memory
+permission kinds are denied, which GitHub's docs say beats every allow rule and saved approval.
+That is enforced inside copilot, not by the kernel as grok's sandbox is, and it leaves read-only
+copilot members without a shell, so they cannot run tests or `git log`. How copilot handles
+SIGTERM, a missing sign-in, or an error in a `-p` run is not documented;
+[Adapters](docs/adapters.md#copilot) lists what the adapter assumes in each case.
+
+The codex, grok and copilot adapters resolve their CLI from `PATH`, with `AGENT_TEAM_CODEX_BIN`,
+`AGENT_TEAM_GROK_BIN` and `AGENT_TEAM_COPILOT_BIN` as overrides. That override is not decoration — neither Codex nor Grok
 necessarily installs onto a login shell's `PATH`, and Codex may expose its binary only from
 inside the app bundle. The claude adapter has no override and always runs `claude` from
 `PATH`.

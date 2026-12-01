@@ -8,8 +8,8 @@ import { buildBrief } from '../src/brief.js';
 import { parseDelegation } from '../src/delegation.js';
 
 // Each vendor CLI returns the member's final text in its own envelope: claude's `.result`,
-// codex's -o last-message file, grok's `.text`. These stubs put STUB_TEXT in that slot, so the
-// same answers can be run through all three adapters' real success paths.
+// codex's -o last-message file, grok's `.text`, copilot's plain stdout. These stubs put
+// STUB_TEXT in that slot, so the same answers can be run through every adapter's success path.
 const ADAPTERS = [
   {
     agent: 'claude', binEnv: null,
@@ -26,6 +26,11 @@ const ADAPTERS = [
   {
     agent: 'grok', binEnv: 'AGENT_TEAM_GROK_BIN',
     body: "process.stdout.write(JSON.stringify({ text: process.env.STUB_TEXT }) + '\\n');"
+  },
+  {
+    // `copilot -p ... -s` prints only the agent's answer, as plain text (cli-command-reference).
+    agent: 'copilot', binEnv: 'AGENT_TEAM_COPILOT_BIN',
+    body: "process.stdout.write(process.env.STUB_TEXT + '\\n');"
   }
 ];
 
