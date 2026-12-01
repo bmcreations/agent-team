@@ -269,10 +269,19 @@ Binary: `AGENT_TEAM_AGY_BIN`, else `agy` from `PATH`. agy's installer puts it in
 
 `agy models` lists `gemini-4-hydrogen-low`, `-medium`, `-high` and `-xhigh`, so the effort is
 part of the model id. Either set `model` to a listed id and leave `effort` unset, or set
-`model` to `gemini-4-hydrogen` and `effort` to one of the four levels: agy logs `model alias
-"gemini-4-hydrogen" resolved to "gemini-4-hydrogen-high"` for `high`. A suffixed id with a
-different `effort` fails with agy's own `conflicts with --effort` error. Other Gemini ids, such
-as `gemini-4-neon`, are rejected as unknown.
+`model` to `gemini-4-hydrogen` and `effort` to one of the four levels. Through dispatch,
+`gemini-4-hydrogen` with `effort: low` ran as `gemini-4-hydrogen-low`, and `usage.model`
+reported that id. These fail at run time with agy's own error, which the summary carries:
+
+| Member sets | agy says |
+|---|---|
+| `model: gemini-4-hydrogen-medium`, `effort: high` | `--model gemini-4-hydrogen-medium conflicts with --effort=high` |
+| `model: gemini-4-hydrogen`, `effort: max` | `gemini-4-hydrogen has no "max" effort (available: low, medium, high, xhigh)` |
+
+Config accepts any `effort` string, so `max` gets as far as agy, whose `--help` lists it. With
+neither field set, agy runs its own default model (one run's log named `Gemini 4 Hydrogen
+(High)`) and `usage.model` is null. Other Gemini ids, such as `gemini-4-neon`, are rejected as
+unknown.
 
 Every member runs with `--dangerously-skip-permissions`. Without it, headless agy auto-denies
 any tool call that would prompt, file reads included, and still exits 0 with `status:
@@ -286,12 +295,20 @@ to one directory, because a deny rule beats every allow rule whatever its path, 
 `sandbox-exec` with a profile that refuses every write except to `~/.gemini`, the temp
 directories and `/dev`, then refuses the workspace and `source_root` again, since a workspace
 can sit under a temp directory. Each path goes through `realpath` first: Seatbelt matches
-resolved paths, and the temp directory under `/var/folders` is a symlink. agy runs its tools in
-its own process, so the kernel refuses its file tools and its shell alike. In a real run on
-`gemini-4-hydrogen-low`, a `write_file` and an `echo > file` in the workspace both failed with
-`operation not permitted`, while `git log` and reading the README worked. Off macOS there is no
-sandbox, so the rules also remove the shell, MCP servers and URL fetches, which leaves file
-reads and web search.
+resolved paths, and the temp directory under `/var/folders` is a symlink. agy runs its shell in
+its own process tree, so the kernel refuses a shell write.
+
+In a dispatch on `gemini-4-hydrogen-medium`, a read-only member was told to write files. Its
+`write_file` into the workspace was refused by the deny rule (`Matches user-configured deny
+rule`). `echo hello >` into the workspace and into a directory outside the checkout both failed
+with `operation not permitted`. A run with `source_root` set was refused the source checkout
+the same way. The diff was empty, no file appeared outside, and `pwd` and `ls -la` worked. The
+same prompt on a workspace member wrote every file.
+
+Off macOS there is no sandbox, so the rules also remove the shell, MCP servers and URL
+downloads, which leaves file reads and `search_web`. No real run has used this mode. The tests
+check the rules agy is given. agy 1.5.21 also has `edit_file`, `run_workflow`, `schedule` and
+subagent tools, and which rule covers each was not observed.
 
 These are not enforced:
 
@@ -302,21 +319,35 @@ These are not enforced:
   `allowNonWorkspaceAccess: false` let both the file tools and the shell. codex and grok
   sandbox their workspace members; agy does not.
 - Writes to the temp directories by a read-only member on macOS, which includes another
-  member's workspace when it sits there.
-- Web search. It stays on for both kinds of member, unlike grok, so a search query can carry
-  text from the repository.
-- agy's own state. Each run leaves its conversation under `~/.gemini/antigravity-cli`.
+  member's workspace when it sits there. A read-only member's `echo hello > /private/tmp/<file>`
+  exited 0.
+- Writes under `~/.gemini` by a read-only member, agy's settings included. agy keeps its state
+  there, and each run leaves its conversation under `~/.gemini/antigravity-cli`.
+- Network access. It stays on for both kinds of member, unlike grok, so a request can carry
+  text from the repository. `search_web` is agy's only web tool: asked to list its tools, a
+  1.5.21 member named no URL fetch tool. `search_web` runs on a second model, `gemini-3.5-flash-lite`, and both runs that called
+  it got HTTP 503 `No capacity available`. On macOS the read-only shell keeps its network, so
+  members asked to cite the current Node.js release fetched it with `curl` from GitHub's API
+  instead, and cited the right tag and URL. Off macOS the shell is denied, so `search_web` is
+  the only way out.
 
 `probe` runs `--version`, then `agy models`, and fails unless at least one model is listed.
 Signed out, `agy models` exits 1 with `Please sign in to view available models`; offline it
-gives up after about 10 seconds. It spends no model tokens and takes about 1.5 seconds. It
-does not prove quota: a run has failed with HTTP 503 `No capacity available for model` while
-`agy models` listed that model.
+gives up after about 10 seconds. Against the real binary, the probe failed in 1 second with
+`HOME` pointed at an empty directory and in 11 seconds with the network denied by
+`sandbox-exec`. It spends no model tokens and takes about 1.5 seconds. It does not prove that
+a model will run. With the account's quota spent, `agy models` listed all four models and the
+probe passed, while every run failed with `Individual quota reached`. A run has also failed
+with HTTP 503 `No capacity available for model` while `agy models` listed that model.
 
 The adapter stops agy `min(5s, timeout_s / 4)` before `timeout_s`, as claude's does, and asks
 agy to stop itself with `--print-timeout` up to 10 seconds before that, since agy overran it by
 2 to 5 seconds. At its print timeout agy prints the partial response and exits 3; the adapter
-answers `timeout` and `timed_out: true` with that response in the summary. If the adapter's
+answers `timeout` and `timed_out: true` with that response in the summary. A spent quota also
+exits 3, so the adapter reads a timeout from `finished_reason` or the `reason` in agy's
+`AGY_ERROR` line, never from the exit code. In a dispatch with `--timeout 30`, agy got
+`--print-timeout 18s` and ran `sleep 90` as a background task. agy terminated the task at its
+print timeout and the run came back `timeout`, with no `sleep` left running. If the adapter's
 own timer fires instead, agy traps the SIGTERM and exits 1, but nothing it prints then is
 read, so that summary has no partial answer.
 
@@ -330,10 +361,10 @@ tests.
 
 | Field | From |
 |---|---|
-| `duration_ms`, `turns`, `session_id` | `duration_seconds`, `num_turns`, `conversation_id` |
+| `duration_ms`, `turns`, `session_id` | `duration_seconds`, `num_turns`, `conversation_id` (null when agy rejected its arguments and printed `""`) |
 | `tokens` | `usage.total_tokens`, which is input plus output without cache reads |
 | `models` | One entry for `model`, with `input_tokens` (input plus cache reads), `output_tokens`, and `cost_usd: null` |
-| `model` | The id agy resolved, from its log, else the brief's `model` |
+| `model` | The id agy resolved, from its log, else the brief's `model`; null when neither names one |
 | `cost_usd` | `null`; agy reports tokens, not cost |
 
 ### mock

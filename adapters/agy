@@ -29,7 +29,9 @@ const sub = process.argv[2];
 //       status SUCCESS and an empty response. --mode plan writes an implementation plan to
 //       ~/.gemini and asks for approval instead of answering, so it is no read-only mode.
 //   --print-timeout <dur>              agy stops itself, prints the partial response with
-//       finished_reason "print_timeout", and exits 3. It overran the duration by 2-5 s.
+//       finished_reason "print_timeout", and exits 3. It overran the duration by 2-5 s. Exit 3
+//       is not timeout-specific: a spent quota ("Individual quota reached", RESOURCE_EXHAUSTED)
+//       also exits 3, so a timeout is read from finished_reason or AGY_ERROR's reason.
 //   --settings <json>                  merged over the user's settings. Permission rules are
 //       {"permissions": {"deny": ["write_file(*)", "command(*)", ...]}}. A deny rule beats any
 //       allow rule whatever its path, so rules cannot confine writes to one directory.
@@ -46,6 +48,9 @@ const DIFF_MAX_BUFFER = 20_000_000;
 // Seatbelt is unavailable, so it also takes away the shell (command), MCP servers and URL
 // downloads, any of which can write. Under Seatbelt the kernel refuses writes, so the shell
 // stays and the member can run git log and grep; the rules only keep it from trying.
+// agy 1.5.21 also has edit_file, run_workflow, schedule and define/invoke_subagent; which of
+// these rules governs each was not observed, so the rules mode is only as tight as agy's own
+// grouping of its tools.
 const READ_ONLY_RULES = {
   seatbelt: ['write_file(*)', 'mcp(*)'],
   rules: ['write_file(*)', 'command(*)', 'mcp(*)', 'execute_url(*)', 'download_url(*)']
@@ -55,8 +60,8 @@ const READ_ONLY_RULES = {
 // workspace and the source checkout are refused again, since a workspace can sit under a temp
 // directory. Seatbelt matches resolved paths, so every path parameter is passed through
 // realpath: /var/folders is a symlink to /private/var/folders, and an unresolved path would
-// deny nothing. agy's tools run in its own process, so the kernel refuses its file tools and
-// its shell alike.
+// deny nothing. agy runs its shell in its own process tree, so the kernel refuses a shell
+// write; in a real run write_file was refused earlier, by the deny rule.
 const SEATBELT_PROFILE = [
   '(version 1)',
   '(allow default)',
@@ -116,7 +121,8 @@ function usageFrom(envelope, model) {
       ? Math.round(envelope.duration_seconds * 1000) : null,
     turns: envelope.num_turns ?? null,
     cost_usd: null,
-    session_id: envelope.conversation_id ?? null,
+    // agy prints "" when it rejects its arguments before starting a conversation.
+    session_id: envelope.conversation_id || null,
     tokens: u?.total_tokens ?? null,
     models: u && model
       ? { [model]: {
@@ -157,8 +163,9 @@ const emit = (obj) => process.stdout.write(JSON.stringify(obj) + '\n', () => pro
 if (sub === 'probe') {
   // `--version` passes with no login. `agy models` asks the server: it exits 1 when signed out
   // and gives up after about 10 s offline, so it proves a login and a connection without
-  // spending a model call. It does not prove quota or capacity; agy has answered a run with
-  // HTTP 503 "No capacity available for model" while `agy models` listed it. The 15 s limit
+  // spending a model call. It does not prove quota or capacity: `agy models` listed all four
+  // models while every run failed with "Individual quota reached", and agy has answered a run
+  // with HTTP 503 "No capacity available for model" while listing that model. The 15 s limit
   // lets agy report its own offline error and keeps the probe inside dispatch's 30 s.
   const v = spawnSync(BIN, ['--version'], { stdio: 'pipe', timeout: 5000 });
   if (v.status !== 0) { process.stderr.write('agy not on PATH\n'); process.exit(1); }

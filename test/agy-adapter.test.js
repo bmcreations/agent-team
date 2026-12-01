@@ -79,6 +79,22 @@ if (mode === 'capacity') {
   envelope({ status: 'ERROR', error: 'HTTP 503: No capacity available for model gemini-4-hydrogen-low', finished_reason: 'error' });
   process.exit(1);
 }
+const zero = { input_tokens: 0, output_tokens: 0, thinking_tokens: 0, cache_read_tokens: 0, total_tokens: 0 };
+if (mode === 'quota') {
+  // Exits 3, the same code as a print timeout, with no "reason" in AGY_ERROR.
+  const error = 'Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 166h43m38s.';
+  envelope({ status: 'ERROR', error, duration_seconds: 0, num_turns: 1, usage: zero, finished_reason: 'error' });
+  out(2, 'error: ' + error + '\\n');
+  out(2, 'AGY_ERROR: ' + JSON.stringify({ short_error: 'RESOURCE_EXHAUSTED (code 429): ' + error, status: 'RESOURCE_EXHAUSTED', error_code: 429, code_kind: 'http', retryable: true }) + '\\n');
+  process.exit(3);
+}
+if (mode === 'bad-model') {
+  // agy rejects the --model/--effort pair before it starts a conversation.
+  const error = 'invalid model selection (--model "' + flag('--model') + '" --effort "' + flag('--effort') + '"): --model ' + flag('--model') + ' conflicts with --effort=' + flag('--effort');
+  envelope({ conversation_id: '', status: 'ERROR', error, duration_seconds: 0, num_turns: 0, usage: zero, finished_reason: 'error' });
+  out(2, 'error: ' + error + '\\n');
+  process.exit(1);
+}
 `;
 
 function stub() {
@@ -205,7 +221,9 @@ test('adapters/agy: a workspace member gets no permission rules', () => {
   assert.equal(denyRules(argv), null, JSON.stringify(argv));
 });
 
-test('adapters/agy: without Seatbelt, a read-only member loses every tool that can write, the shell included', () => {
+// This checks the rules agy is given, not what agy does with them: no real run has used the
+// rules mode, and agy 1.5.21 also has edit_file, run_workflow and subagent tools.
+test('adapters/agy: without Seatbelt, a read-only member is denied file writes, the shell, MCP and URL downloads', () => {
   const { argv } = run(brief({ isolation: 'read-only' }), { env: { AGENT_TEAM_AGY_READ_ONLY: 'rules' } }).record;
   assert.deepEqual(denyRules(argv), ['write_file(*)', 'command(*)', 'mcp(*)', 'execute_url(*)', 'download_url(*)']);
 });
@@ -270,6 +288,20 @@ test('adapters/agy: an API error fails with the envelope\'s error and keeps the 
   assert.equal(result.status, 'failed');
   assert.match(result.summary, /^agy exited 1: HTTP 503: No capacity available/);
   assert.equal(result.usage.session_id, 'conv-1');
+});
+
+test('adapters/agy: a spent quota exits 3 like a print timeout, but is a failure, not a timeout', () => {
+  const { result } = run(brief(), { mode: 'quota' });
+  assert.equal(result.status, 'failed', result.summary);
+  assert.equal(result.timed_out, undefined);
+  assert.match(result.summary, /^agy exited 3: Individual quota reached/);
+});
+
+test('adapters/agy: a rejected model and effort pair fails with agy\'s error and no session id', () => {
+  const { result } = run(brief({ model: 'gemini-4-hydrogen-medium', effort: 'high' }), { mode: 'bad-model' });
+  assert.equal(result.status, 'failed');
+  assert.match(result.summary, /^agy exited 1: invalid model selection .* conflicts with --effort=high$/);
+  assert.equal(result.usage.session_id, null);
 });
 
 test('adapters/agy: usage reports tokens and the model agy resolved, with no cost', () => {

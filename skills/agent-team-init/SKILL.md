@@ -149,7 +149,7 @@ config's:
 | claude | `--effort`                          | low, medium, high, xhigh, max                           |
 | grok   | `--reasoning-effort`                | none, minimal, low, medium, high, xhigh, max, or a per-model menu id |
 | codex  | `-c model_reasoning_effort=<level>` | unverified against a real codex run                     |
-| agy    | `--effort`                          | low, medium, high, xhigh; must match a `gemini-4-hydrogen-<level>` model's suffix |
+| agy    | `--effort`                          | low, medium, high, xhigh, with `model: gemini-4-hydrogen`; leave it unset with a suffixed id such as `gemini-4-hydrogen-medium`. agy rejects `max` |
 
 A model may accept only part of its vendor's range. The loader checks that `effort` is a string,
 not that the level exists, so a bad level fails on the member's first run.
