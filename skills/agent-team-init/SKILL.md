@@ -43,16 +43,19 @@ node "<plugin-root>/bin/agent-team.js" vendors
 
 It runs the `probe` of every adapter the plugin ships, except the test adapter `mock` and the
 two that are not local CLIs (`claude-cloud`, `claude-session`), and prints "binary found" or
-"unavailable" for each. This checks only that the adapter's binary exists and starts
-cleanly — via `PATH`, or for codex and grok the `AGENT_TEAM_CODEX_BIN` / `AGENT_TEAM_GROK_BIN` override. It does not check whether the CLI is authenticated. Report it to
-the user as exactly that: "binary found" means the binary was found, not that a run against it will
-succeed. There is no separate authentication probe to add here — there isn't a general one, and each
-vendor CLI signals a login failure differently — so say plainly that the first real `/delegate` run
-against a member is what actually proves its credentials.
+"unavailable" for each. This checks that the adapter's binary exists and starts cleanly — via
+`PATH`, or for codex and grok the `AGENT_TEAM_CODEX_BIN` / `AGENT_TEAM_GROK_BIN` override. For
+claude and grok that is all it checks. The codex probe also asks codex which account it would run
+as, and reports codex unavailable when it has no login or its stored login can no longer be
+refreshed. Report it to the user as exactly that: "binary found" means the binary was found, not
+that a run against it will succeed. There is no general authentication probe to add here — each
+vendor CLI signals a login failure differently, and the codex check passes when codex gives no
+clear answer — so say plainly that the first real `/delegate` run against a member is what
+actually proves its credentials.
 
 Assign unavailable agents anyway if the user wants them — `on_unavailable` degrades to Claude with a
-warning — but tell the user which members will not run as configured, and which only passed the
-binary-found check above.
+warning, on Claude's default model unless the member sets `fallback` — but tell the user which
+members will not run as configured, and which only passed the binary-found check above.
 
 The claude probe does not check the advisor either. An installed CLI that does not rank a member's
 model for the advisor runs the member without one, and the run still succeeds. If the user wants
@@ -135,8 +138,8 @@ the orchestrator delegated to it.
 get that CLI's default. A model alias such as `sonnet` follows the CLI's own resolution and can
 change when the CLI updates; a full model ID pins it. The starter runs the orchestrator and the
 reviewer on `claude-opus-5-5`, since the team's decision and its last check rest on them, and the
-explorer, researcher and worker on `sonnet`. The explorer was on `claude-haiku-5-5` until all 3 of
-its runs in one project's log hit the 900-second timeout. `effort` levels are the vendor's, not this
+explorer, researcher and worker on `sonnet`. The explorer was on `claude-haiku-5-5` until 3 of its
+10 runs in one project's log hit the 900-second timeout. `effort` levels are the vendor's, not this
 config's:
 
 | agent  | flag                                | levels                                                  |
@@ -147,6 +150,10 @@ config's:
 
 A model may accept only part of its vendor's range. The loader checks that `effort` is a string,
 not that the level exists, so a bad level fails on the member's first run.
+
+If `on_unavailable` falls a codex or grok member back to claude, its `model` and `effort` are
+dropped and claude runs its own defaults. To keep a fallen-back member on a chosen model, give it
+`"fallback": { "model": "sonnet", "effort": "medium" }`; either key can be left out.
 
 `advisor` is optional and only used when the member runs on claude. It sets Claude Code's
 `advisorModel` for that member's run, so a member can get a different advisor from the one in

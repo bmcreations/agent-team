@@ -83,17 +83,20 @@ directory name and a git branch name.
 | `output_path` | no | | A path, relative to the workspace, for the member to write its deliverable to. Absolute paths and `.` or `..` segments are refused. |
 | `reports_to` | no | | The member this one reports to. Builds the [reporting tree](how-it-works.md#delegation). Unknown managers and cycles are refused at load. |
 | `distinct_from` | no | | Array of member names this member must not share an agent with. See [`distinct_from`](#distinct_from). |
-| `model` | no | the CLI's default | Passed to the CLI as written. An alias like `sonnet` follows the CLI's own resolution; a full model ID pins it. |
-| `effort` | no | the CLI's default | Reasoning effort, passed to the CLI as written. See [Effort](#effort). |
+| `model` | no | the CLI's default | Passed to the CLI as written. An alias like `sonnet` follows the CLI's own resolution; a full model ID pins it. Dropped if `on_unavailable` moves the member to another vendor's agent. See [`fallback`](#fallback). |
+| `effort` | no | the CLI's default | Reasoning effort, passed to the CLI as written. See [Effort](#effort). Dropped with `model`. |
+| `fallback` | no | | `{ "model": ..., "effort": ... }` used in place of `model` and `effort` when `on_unavailable` swaps the agent. See [`fallback`](#fallback). |
 | `advisor` | no | the user's `advisorModel` | Claude only. See [Advisor](#advisor). |
 | `permission_mode` | no | `auto` | Claude only, and only on `workspace` members. See [Permission mode](#permission_mode). |
 | `allowed_tools` | no | none | Claude only. Permission rules added for this member, such as `"Bash(npm test:*)"`. See [Permission mode](#permission_mode). |
 
 A member can instead stand for another project's team. See [Other teams](#other-teams).
 
-The loader checks the type of `model`, `effort`, `advisor` and `permission_mode` (a
-non-empty string), not whether the value exists. A bad value fails on the member's first
-run, not at load.
+The loader checks the type of `model`, `effort`, `advisor`, `permission_mode`,
+`fallback.model` and `fallback.effort` (a non-empty string), not whether the value exists. A
+bad value fails on the member's first run, not at load, and a bad `fallback` value only on a run
+that falls back. `fallback` must be an object, and a key other than `model` or `effort` inside it
+is refused.
 
 ### Isolation
 
@@ -153,6 +156,30 @@ codex or grok member may carry `advisor`; it only takes effect if `on_unavailabl
 member back to claude.
 
 The `advisor` column of `/delegation` shows how many times each claude member called it.
+
+### `fallback`
+
+A member's `model` and `effort` are written for its own agent. When `on_unavailable` swaps it
+for another vendor's agent, both are dropped: claude run with a codex model such as
+`gpt-6.1-terra` fails as an unknown model. The fallback agent runs its own default model and
+effort unless the member sets `fallback`:
+
+```json
+"explorer": {
+  "agent": "codex", "model": "gpt-6.1-terra", "effort": "low",
+  "fallback": { "model": "sonnet", "effort": "medium" }
+}
+```
+
+Both keys are optional, and a key left out gets the fallback agent's default. Between claude's
+own adapters (`claude`, `claude-cloud`, `claude-session`), which take the same model names,
+`model` and `effort` carry over, and `fallback` replaces only the keys it sets. `fallback` is only
+read after a swap, and its values go to whichever agent `on_unavailable` names. `advisor` is not
+part of it, because the member's own `advisor` already applies once it runs on claude.
+
+The run's `warning` names the model that ran:
+`agent "codex" unavailable; fell back to "claude" with model "sonnet"`, or
+`with its default model` when `fallback.model` is unset.
 
 ### `permission_mode`
 
@@ -243,7 +270,7 @@ commits are invisible to it.
 ```
 
 It needs two environment variables. Without either, the probe fails and `on_unavailable`
-applies, so the member runs locally instead.
+applies, so the member runs locally instead, on the same `model` and `effort`.
 
 | Variable | What it is |
 |---|---|
@@ -364,7 +391,7 @@ Optional.
 
 | Field | Default | What it does |
 |---|---|---|
-| `on_unavailable` | `claude` | The agent to use when a member's agent fails its probe. The run carries a `warning` saying so. If the fallback also fails its probe, the run is refused. |
+| `on_unavailable` | `claude` | The agent to use when a member's agent fails its probe. On another vendor's agent, the member's `model` and `effort` are dropped, and it runs on its [`fallback`](#fallback) values or the agent's defaults. The run carries a `warning` naming the agent and model. If the fallback also fails its probe, the run is refused. |
 | `max_depth` | `3` | How many levels below the dispatched member can be delegated to. `0` turns delegation off. |
 | `cloud_max_cost_usd` | `5` | The spend cap, in US dollars, set on every [cloud](#cloud-members) session. |
 | `max_delegations` | `20` | Total adapter runs allowed across one dispatch, counting the dispatched member and every call back to a manager. Minimum `1`. |

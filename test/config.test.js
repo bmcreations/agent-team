@@ -587,6 +587,44 @@ test('an ordinary string advisor still loads', () => {
   assert.equal(cfg.members.a.advisor, 'opus');
 });
 
+// --- fallback replaces model and effort when on_unavailable swaps the agent ---
+
+test('a string fallback is refused', () => {
+  const root = memberProject('a', { fallback: 'sonnet' });
+  assert.throws(() => loadConfig(root), /member "a": "fallback" must be an object/);
+});
+
+test('an array fallback is refused', () => {
+  const root = memberProject('a', { fallback: ['sonnet'] });
+  assert.throws(() => loadConfig(root), /member "a": "fallback" must be an object/);
+});
+
+test('a numeric fallback.model is refused', () => {
+  const root = memberProject('a', { fallback: { model: 7 } });
+  assert.throws(() => loadConfig(root), /member "a": "fallback.model" must be a non-empty string/);
+});
+
+test('an empty-string fallback.model is refused', () => {
+  const root = memberProject('a', { fallback: { model: '' } });
+  assert.throws(() => loadConfig(root), /"fallback.model"/);
+});
+
+test('an object fallback.effort is refused', () => {
+  const root = memberProject('a', { fallback: { effort: { level: 'high' } } });
+  assert.throws(() => loadConfig(root), /member "a": "fallback.effort" must be a non-empty string/);
+});
+
+test('an unknown key inside fallback is refused rather than ignored', () => {
+  const root = memberProject('a', { fallback: { modle: 'sonnet' } });
+  assert.throws(() => loadConfig(root), /member "a": "fallback" only takes model, effort — got modle/);
+});
+
+test('a fallback with model and effort loads', () => {
+  const root = memberProject('a', { fallback: { model: 'sonnet', effort: 'medium' } });
+  const cfg = loadConfig(root);
+  assert.deepEqual(cfg.members.a.fallback, { model: 'sonnet', effort: 'medium' });
+});
+
 // --- B1: distinct_from of any non-array type threw a raw, unhelpful TypeError ---
 
 test('a string distinct_from is refused, and the message suggests the array form', () => {

@@ -130,6 +130,13 @@ value is ignored with a warning and sets `artifacts.diff_max_buffer_invalid_over
 
 Binary: `AGENT_TEAM_CODEX_BIN`, else `codex` from `PATH`.
 
+`probe` runs `--version`, then asks `codex app-server` which account codex would run as
+(`account/read`). It fails when the answer is no account and the provider needs an OpenAI login,
+which is what codex answers both when logged out and when the stored login can't be refreshed.
+It asks for a token refresh only when the stored access token has already expired. Any other
+outcome passes, including no answer within 10 seconds. With `CODEX_API_KEY` or `OPENAI_API_KEY`
+set, the login check is skipped.
+
 `summary` is codex's last message, written with `-o` to `last-message.txt` beside the log.
 `advisor`, `permission_mode` and `source_root` are ignored.
 

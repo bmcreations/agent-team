@@ -143,3 +143,81 @@ test('the resolved member carries its direct reports and its manager', () => {
   assert.deepEqual(impl.reports, []);
   assert.equal(impl.reports_to, 'eng-lead');
 });
+
+// --- on_unavailable fallback: the member's model and effort belong to the unavailable agent ---
+
+const PINNED = config({
+  explorer: { agent: 'codex', model: 'gpt-6.1-terra', effort: 'ultra', advisor: 'sonnet' },
+  reviewer: {
+    agent: 'codex', model: 'gpt-6.1-terra', effort: 'ultra',
+    fallback: { model: 'sonnet', effort: 'medium' }
+  },
+  half: { agent: 'codex', model: 'gpt-6.1-terra', effort: 'ultra', fallback: { model: 'opus' } }
+});
+
+test('a fallback drops the member\'s model and effort, so the fallback agent runs its defaults', () => {
+  const r = resolveMember(PINNED, 'explorer', { probe: only('claude') });
+  assert.equal(r.agent, 'claude');
+  assert.equal(r.model, null);
+  assert.equal(r.effort, null);
+});
+
+test('a fallback keeps the member\'s advisor, which only claude reads', () => {
+  const r = resolveMember(PINNED, 'explorer', { probe: only('claude') });
+  assert.equal(r.advisor, 'sonnet');
+});
+
+test('a fallback runs on the member\'s fallback.model and fallback.effort', () => {
+  const r = resolveMember(PINNED, 'reviewer', { probe: only('claude') });
+  assert.equal(r.agent, 'claude');
+  assert.equal(r.model, 'sonnet');
+  assert.equal(r.effort, 'medium');
+});
+
+test('a fallback block that leaves out effort gives the fallback agent its default effort', () => {
+  const r = resolveMember(PINNED, 'half', { probe: only('claude') });
+  assert.equal(r.model, 'opus');
+  assert.equal(r.effort, null);
+});
+
+test('without a fallback, the member keeps its own model and effort and ignores its fallback block', () => {
+  const r = resolveMember(PINNED, 'reviewer', { probe: all });
+  assert.equal(r.agent, 'codex');
+  assert.equal(r.model, 'gpt-6.1-terra');
+  assert.equal(r.effort, 'ultra');
+  assert.equal(r.warning, null);
+});
+
+test('the fallback warning names the model the fallback agent ran', () => {
+  const r = resolveMember(PINNED, 'reviewer', { probe: only('claude') });
+  assert.equal(r.warning, 'agent "codex" unavailable; fell back to "claude" with model "sonnet"');
+});
+
+test('the fallback warning says the fallback agent ran its default model when none is set', () => {
+  const r = resolveMember(PINNED, 'explorer', { probe: only('claude') });
+  assert.equal(r.warning, 'agent "codex" unavailable; fell back to "claude" with its default model');
+});
+
+test('a fallback between claude adapters keeps the member\'s model and effort', () => {
+  const cfg = config({
+    scout: { agent: 'claude-cloud', model: 'sonnet', effort: 'high' },
+    pinned: { agent: 'claude-cloud', model: 'sonnet', effort: 'high', fallback: { model: 'opus' } }
+  });
+  const scout = resolveMember(cfg, 'scout', { probe: only('claude') });
+  assert.equal(scout.agent, 'claude');
+  assert.equal(scout.model, 'sonnet');
+  assert.equal(scout.effort, 'high');
+  assert.equal(scout.warning, 'agent "claude-cloud" unavailable; fell back to "claude" with model "sonnet"');
+
+  const pinned = resolveMember(cfg, 'pinned', { probe: only('claude') });
+  assert.equal(pinned.model, 'opus');
+  assert.equal(pinned.effort, 'high');
+});
+
+test('a fallback from a claude adapter to another vendor drops the member\'s model and effort', () => {
+  const cfg = config({ scout: { agent: 'claude-cloud', model: 'sonnet', effort: 'high' } }, { on_unavailable: 'codex' });
+  const r = resolveMember(cfg, 'scout', { probe: only('codex') });
+  assert.equal(r.agent, 'codex');
+  assert.equal(r.model, null);
+  assert.equal(r.effort, null);
+});
