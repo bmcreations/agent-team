@@ -25,7 +25,7 @@ is refused rather than defaulted.
   `agent-team-init` and `delegate` skills.
 - Node 22 or later.
 - git, which builds every member's workspace.
-- The CLI for each vendor you route a member to: `claude`, `codex`, or `grok`.
+- The CLI for each vendor you route a member to: `claude`, `codex`, `copilot`, or `grok`.
 
 ## Install
 
@@ -178,5 +178,5 @@ npm test
 ```
 
 The suite uses `node --test` and needs git. It runs the vendor adapters against fake
-binaries; set `AGENT_TEAM_CONFORMANCE=codex,grok` to also require a successful run against
+binaries; set `AGENT_TEAM_CONFORMANCE=codex,copilot,grok` to also require a successful run against
 the real CLIs.
