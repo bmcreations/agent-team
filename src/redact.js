@@ -62,7 +62,7 @@ const LINE_SUFFIX = '(?::\\d+(?::\\d+)?)?';
 // not replace: a member called "claude" would otherwise turn every "claude" into <member>.
 const KEEP_WORDS = new Set([
   'agent-team', 'agent', 'team', 'teams', 'member', 'members', 'plugin', 'skill', 'skills',
-  'claude', 'codex', 'grok', 'mock', 'cloud', 'session', 'dispatch', 'delegate', 'report',
+  'claude', 'codex', 'copilot', 'grok', 'mock', 'cloud', 'session', 'dispatch', 'delegate', 'report',
   'issues', 'config', 'workspace', 'node', 'git', 'main', 'master', 'src', 'test', 'tests',
   'docs', 'app', 'apps', 'ios', 'android', 'web', 'api', 'cli', 'lib', 'libs', 'core',
   'server', 'client', 'mobile', 'tool', 'tools', 'explorer', 'reviewer', 'worker', 'lead',
