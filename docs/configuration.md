@@ -32,6 +32,23 @@ Having both is an error, so move the file with `git mv .claude/agent-team.json .
 }
 ```
 
+## Which config a worktree uses
+
+A clean, tracked config follows changes to the same path on the default branch if its bytes
+still match the merge base. agent-team checks the local `origin/HEAD` ref first, then
+`origin/main`, then `origin/master`. It reads the whole config from that commit, including
+`members` and `deny_paths`. This lookup never fetches or writes to your checkout.
+
+A branch-specific change, a staged or unstaged edit, or an untracked config takes precedence.
+If Git cannot resolve the ref, merge base, or file, agent-team uses the working tree.
+To always use the checkout, set `defaults.config_source` to `"working_tree"` in the local file
+or set `AGENT_TEAM_CONFIG_SOURCE=working_tree` for the command.
+
+Dispatch results and `vendors --json` include `config_source`. Its `kind` is `working_tree` or
+`base_branch`, its `path` is relative to the project, and `base_branch` includes the ref.
+The text form of `vendors` shows the source too. Loading a base-branch config prints its ref
+and path on stderr.
+
 ## Changing members after init
 
 `/agent-team-init` stops if a config exists. Run `/agent-team-update` instead: it shows which
@@ -60,7 +77,7 @@ while another member reports to that member or names it in `distinct_from`.
 
 Each write validates the whole result the way dispatch loads it, including keys from extensions
 loaded through `AGENT_TEAM_EXTENSIONS`. If validation fails, the command prints the error, exits 1
-and leaves the file byte-for-byte unchanged. A write goes to the file dispatch reads, including
+and leaves the file byte-for-byte unchanged. A write edits the working-tree file, including
 the pre-0.7 path, and rewrites it as 2-space JSON. No command edits `deny_paths`, `defaults` or
 `cloud_allow_denied`, or the `team`, `ref` and `member` keys of a member that points at
 [another team](#other-teams).
@@ -403,6 +420,7 @@ Optional.
 | `max_depth` | `3` | How many levels below the dispatched member can be delegated to. `0` turns delegation off. |
 | `cloud_max_cost_usd` | `5` | The spend cap, in US dollars, set on every [cloud](#cloud-members) session. |
 | `max_delegations` | `20` | Total adapter runs allowed across one dispatch, counting the dispatched member and every call back to a manager. Minimum `1`. |
+| `config_source` | `auto` | Set to `working_tree` to always use the checkout. |
 | `feedback` | `true` | Whether the `report_issue` tool sends redacted reports upstream from this project. `false` keeps them in the local log. See [Harness issues](harness-issues.md#sending-reports-upstream). |
 
 `/agent-team-init` writes `max_depth: 1` and `max_delegations: 12`, which lets the orchestrator

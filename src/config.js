@@ -1,5 +1,6 @@
 import { readFileSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { join, relative, sep } from 'node:path';
 import { buildOrg } from './org.js';
 import { parseGithubRepo } from './cloud.js';
 
@@ -33,8 +34,9 @@ const DELIVERABLE_FOR = { none: 'document', 'read-only': 'review', workspace: 'd
 // What an extension (src/extensions.js) adds to the config, by extension name. `defaults` and
 // `keys` map a name to { default, validate(value, path) }: `validate` throws on a bad value,
 // and gets the value after `default` was applied.
-const CORE_KEYS = ['members', 'deny_paths', 'defaults', 'org'];
+const CORE_KEYS = ['members', 'deny_paths', 'defaults', 'org', 'config_source'];
 const CORE_DEFAULTS = {
+  config_source: 'auto',
   on_unavailable: 'claude',
   max_depth: 3,
   max_delegations: 20,
@@ -266,18 +268,68 @@ function validateTeamMember(m, name, path) {
   return { ...m };
 }
 
-export function loadConfig(projectRoot) {
+// Use only locally available remote-tracking refs. Pin the selected commit so a concurrent
+// fetch cannot move it between merge-base and show. :./path also works for nested projects.
+function baseConfig(projectRoot, rel, bytes) {
+  const git = (...args) => execFileSync('git', args, {
+    cwd: projectRoot, stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0' }
+  });
+  try {
+    const prefix = 'refs/remotes/origin/';
+    const candidates = ['HEAD', 'main', 'master'].map(name => prefix + name);
+    const refs = git('for-each-ref', '--format=%(refname) %(objectname) %(symref)', ...candidates)
+      .toString().trimEnd().split('\n').map(line => line.split(' '));
+    const match = candidates.map(name => refs.find(([ref]) => ref === name)).find(Boolean);
+    if (!match) return null;
+    const [name, commit, target] = match;
+    git('ls-files', '--error-unmatch', '--', rel);
+    if (git('status', '--porcelain', '--', rel).length) return null;
+    const ancestor = git('merge-base', 'HEAD', commit).toString().trim();
+    if (ancestor === commit || !git('show', `${ancestor}:./${rel}`).equals(bytes)) return null;
+    const base = git('show', `${commit}:./${rel}`);
+    if (base.equals(bytes)) return null;
+    const ref = (target || name).replace(/^refs\/remotes\//, '');
+    return { bytes: base, source: { kind: 'base_branch', ref, path: rel } };
+  } catch {
+    return null;
+  }
+}
+
+// Feedback also reads these two versions, without applying extension schemas or logging.
+export function readConfig(projectRoot, path, env = process.env, onBase) {
+  const rel = relative(projectRoot, path).split(sep).join('/');
+  const bytes = readFileSync(path);
+  let workingRaw;
+  let parseError;
+  try { workingRaw = JSON.parse(bytes); } catch (err) { parseError = err; }
+  const setting = env.AGENT_TEAM_CONFIG_SOURCE ?? process.env.AGENT_TEAM_CONFIG_SOURCE;
+  const base = setting === 'working_tree' || workingRaw?.defaults?.config_source === 'working_tree'
+    ? null : baseConfig(projectRoot, rel, bytes);
+  const source = base?.source ?? { kind: 'working_tree', path: rel };
+  const label = base ? `${source.ref}:${rel}` : path;
+  if (base) onBase?.(label);
+  try {
+    if (!base && parseError) throw parseError;
+    const raw = base ? JSON.parse(base.bytes) : workingRaw;
+    return { raw, workingRaw, source, label };
+  } catch (err) {
+    throw Object.assign(new Error(`${label}: ${err.message}`), { config_source: source });
+  }
+}
+
+export function loadConfig(projectRoot, env = process.env) {
   const path = findConfig(projectRoot);
   if (!path) {
     throw new Error(`no agent-team config at ${join(projectRoot, CONFIG_RELPATH)} — run /agent-team-init`);
   }
-  let raw;
+  const { raw, source, label } = readConfig(projectRoot, path, env,
+    from => console.warn(`agent-team: using config from ${from}`));
   try {
-    raw = JSON.parse(readFileSync(path, 'utf8'));
+    return { ...parseConfig(raw, label), config_source: source };
   } catch (err) {
-    throw new Error(`${path}: ${err.message}`);
+    throw Object.assign(err, { config_source: source });
   }
-  return parseConfig(raw, path);
 }
 
 // Validates an already-parsed config. `path` only labels errors, so a cloud team's config
@@ -572,6 +624,9 @@ export function parseConfig(raw, path) {
   validateBoundedInteger(defaults.max_depth, 'max_depth', 0, path);
   validateBoundedInteger(defaults.max_delegations, 'max_delegations', 1, path);
   validateFallbackAgent(defaults.on_unavailable, path);
+  if (!['auto', 'working_tree'].includes(defaults.config_source)) {
+    throw new Error(`${path}: "defaults.config_source" must be "auto" or "working_tree"`);
+  }
   // Every cloud session is created with this as its hard spend cap (the Managed Agents
   // session budget), so a run left going cannot keep billing past it.
   if (typeof defaults.cloud_max_cost_usd !== 'number' || !Number.isFinite(defaults.cloud_max_cost_usd) ||

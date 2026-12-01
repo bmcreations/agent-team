@@ -38,7 +38,7 @@ export async function dispatch({
   skillsDir = null, env = {}, timeoutMs = DEFAULT_TIMEOUT_MS, preresolved = null,
   expectChanges = false
 }) {
-  const config = loadConfig(projectRoot);
+  const config = loadConfig(projectRoot, env);
   const budget = { runs: config.defaults.max_delegations };
   const startedAt = new Date();
   // Joins this run's line in the run log to its lines in the issues log.
@@ -73,7 +73,7 @@ export async function dispatch({
       ...recordIssues(collectTreeIssues(result), { runId, project: resolve(projectRoot), at: startedAt }),
       ...readIssues().filter((r) => r.via === 'report_issue' && r.run_id === runId)
     ];
-    result = { ...result, run_id: runId, harness_issues: issues.map(({ project: _, ...i }) => i) };
+    result = { ...result, config_source: config.config_source, run_id: runId, harness_issues: issues.map(({ project: _, ...i }) => i) };
     recordRun(projectRoot, startedAt, task, tree, runId);
     return result;
   } catch (err) {
@@ -84,6 +84,7 @@ export async function dispatch({
     recordRun(projectRoot, startedAt, task, {
       member, status: 'failed', summary: clip(err.message, 300), depth: 0, delegated: []
     }, runId);
+    err.config_source ??= config.config_source;
     throw err;
   }
 }
@@ -207,7 +208,7 @@ async function runTeam(ctx, spec) {
   }
   const keys = teamKeys(root);
   refuseCycle(member, spec.team, keys, teams);
-  const config = loadConfig(root);
+  const config = loadConfig(root, ctx.env);
   const entry = teamEntry(config, spec.member, root, member);
 
   const teamBudget = { runs: Math.min(budget.runs, config.defaults.max_delegations) };
@@ -220,7 +221,7 @@ async function runTeam(ctx, spec) {
 
   return {
     status: sub.status, summary: sub.summary ?? null,
-    member, team: { path: root, member: entry },
+    member, team: { path: root, member: entry }, config_source: config.config_source,
     elapsed_ms: Date.now() - started, depth, delegated: [sub]
   };
 }

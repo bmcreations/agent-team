@@ -1,10 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { cacheRoot } from './workspace.js';
-import { CONFIG_RELPATH, findConfig } from './config.js';
+import { CONFIG_RELPATH, findConfig, readConfig } from './config.js';
 import { version as pluginVersion } from './version.js';
 import { HARNESS_KINDS, ISSUES_VERSION, KIND_NAME, appendLines, issuesPath, readIssues } from './issues.js';
 import { PLUGIN_ROOT, redact, redactionContext } from './redact.js';
@@ -42,13 +42,16 @@ const execFileAsync = promisify(execFile);
 // The project's config as JSON, without the validation loadConfig does: the report_issue
 // server loads no extensions, so a config with extension keys would not pass it, and only
 // defaults.feedback and the member names are needed here.
-function rawConfig(projectRoot) {
-  if (!projectRoot) return { config: null };
+function rawConfig(projectRoot, env) {
+  if (!projectRoot) return { configs: [] };
   try {
     const path = findConfig(projectRoot);
-    if (!path) return { config: null };
-    const config = JSON.parse(readFileSync(path, 'utf8'));
-    return { config: config && typeof config === 'object' ? config : null };
+    if (!path) return { configs: [] };
+    const { raw, workingRaw, source } = readConfig(projectRoot, path, env);
+    // Keep redacting names from the checkout. A local feedback opt-out also stays in force.
+    if (source.kind === 'working_tree') return { configs: [raw] };
+    if (workingRaw === undefined) throw new Error('invalid working-tree config');
+    return { configs: [raw, workingRaw] };
   } catch (err) {
     return { error: err };
   }
@@ -56,19 +59,21 @@ function rawConfig(projectRoot) {
 
 // Whether reports may be sent from this project. Recording to the local log does not depend
 // on it.
-export function feedbackSetting({ env = process.env, projectRoot = null } = {}) {
+export function feedbackSetting({ env = process.env, projectRoot = null, raw } = {}) {
   const flag = typeof env.AGENT_TEAM_FEEDBACK === 'string' ? env.AGENT_TEAM_FEEDBACK.trim() : '';
   if (flag && !ON_VALUES.has(flag.toLowerCase())) {
     return { on: false, reason: `AGENT_TEAM_FEEDBACK=${flag} turns sending off` };
   }
-  const raw = rawConfig(projectRoot);
+  raw ??= rawConfig(projectRoot, env);
   if (raw.error) {
     return { on: false, reason: `${CONFIG_RELPATH} does not parse, so sending stays off until it does` };
   }
-  const value = raw.config?.defaults?.feedback;
-  if (value === false) return { on: false, reason: `"defaults.feedback": false in ${CONFIG_RELPATH} turns sending off` };
-  if (value !== undefined && value !== true) {
-    return { on: false, reason: `"defaults.feedback" in ${CONFIG_RELPATH} is not true or false, so sending stays off` };
+  for (const config of raw.configs) {
+    const value = config?.defaults?.feedback;
+    if (value === false) return { on: false, reason: `"defaults.feedback": false in ${CONFIG_RELPATH} turns sending off` };
+    if (value !== undefined && value !== true) {
+      return { on: false, reason: `"defaults.feedback" in ${CONFIG_RELPATH} is not true or false, so sending stays off` };
+    }
   }
   return { on: true, reason: null };
 }
@@ -264,7 +269,8 @@ export async function reportIssue({ kind = null, tried = null, got, change }, {
   const projectRoot = env.AGENT_TEAM_PROJECT_ROOT || cwd;
   const localKind = typeof kind === 'string' && KIND_NAME.test(kind) ? kind : 'member_report';
   const adapter = env.AGENT_TEAM_ADAPTER || null;
-  const extraNames = memberNames(projectRoot);
+  const raw = rawConfig(projectRoot, env);
+  const extraNames = (raw.configs ?? []).flatMap(memberNames);
   const payload = buildPayload({ kind: localKind, adapter, error: got, fix: change },
     ctx ?? redactionContext({ env, cwd, extraNames }));
 
@@ -285,7 +291,7 @@ export async function reportIssue({ kind = null, tried = null, got, change }, {
     project: projectRoot
   };
 
-  const setting = feedbackSetting({ env, projectRoot });
+  const setting = feedbackSetting({ env, projectRoot, raw });
   let hold = null;
   if (!setting.on) hold = { status: 'off', reason: setting.reason };
   else if (!noticeShown()) {
@@ -308,8 +314,8 @@ export async function reportIssue({ kind = null, tried = null, got, change }, {
 
 // Member and team names from the project's config: user-chosen words that can name a
 // product, which the redactor should replace.
-function memberNames(projectRoot) {
-  const members = rawConfig(projectRoot).config?.members;
+function memberNames(config) {
+  const members = config?.members;
   if (!members || typeof members !== 'object') return [];
   const names = new Set(Object.keys(members));
   for (const m of Object.values(members)) {

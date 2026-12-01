@@ -66,13 +66,15 @@ export async function vendorsReport({ projectRoot, adapterDir, env = {} }) {
     return { name, kind: 'cli', status: p.available ? 'binary_found' : 'unavailable', detail: p.detail };
   }));
 
-  const report = { adapters, config: null, unavailable_members: [], distinct_from_conflicts: [], error: null };
+  const report = { adapters, config: null, config_source: null, unavailable_members: [], distinct_from_conflicts: [], error: null };
   let config;
   try {
     report.config = findConfig(projectRoot);
     if (!report.config) return report;
-    config = loadConfig(projectRoot);
+    config = loadConfig(projectRoot, env);
+    report.config_source = config.config_source;
   } catch (err) {
+    report.config_source = err.config_source ?? null;
     report.error = err.message;
     return report;
   }
@@ -136,6 +138,10 @@ export function renderVendors(report) {
     lines.push(`Not local CLIs, checked only for members that use them: ${other.map((a) => `${a.name} (${label[a.kind]})`).join(', ')}`);
   }
   lines.push('');
+  if (report.config_source) {
+    const { kind, ref, path } = report.config_source;
+    lines.push(`Config source: ${kind} (${ref ? ref + ':' : ''}${path})`);
+  }
   if (report.error) {
     lines.push(`Config error: ${report.error}`);
     return lines.join('\n');
