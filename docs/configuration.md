@@ -73,7 +73,7 @@ directory name and a git branch name.
 
 | Field | Required | Default | What it does |
 |---|---|---|---|
-| `agent` | yes | | Which adapter runs the member: `claude`, `codex`, `grok`, or `mock`. Any name with an executable in `adapters/` works. |
+| `agent` | yes | | Which adapter runs the member: `claude`, `codex`, `grok`, `agy`, or `mock`. Any name with an executable in `adapters/` works. |
 | `isolation` | no | `read-only` | What the member can see and change. See [Isolation](#isolation). |
 | `deliverable` | no | depends on `isolation` | One of `diff`, `review`, `document`, `decision`. Told to the member in its brief. Defaults to `document` for `none`, `review` for `read-only`, `diff` for `workspace`. |
 | `charter` | no | | What the member is for. Sent as the brief's `# Your charter` section. |
@@ -136,6 +136,7 @@ that is not a configured member is refused rather than ignored.
 | claude | `--effort` | low, medium, high, xhigh, max |
 | grok | `--reasoning-effort` | none, minimal, low, medium, high, xhigh, max, or a per-model menu id |
 | codex | `-c model_reasoning_effort=<level>` | unverified against a real codex run |
+| agy | `--effort` | low, medium, high, xhigh, with `model` set to `gemini-4-hydrogen`. Each id `agy models` lists already ends in a level, so leave `effort` unset with one; see [agy](adapters.md#agy) |
 
 A model may accept only part of its vendor's range.
 
@@ -152,7 +153,7 @@ Claude Code skips the advisor, without failing the run, when it is less capable 
 member's model, when the account does not have the feature, or on a third-party provider. It
 also skips it for a model missing from the installed CLI's model catalog: Claude Code 2.1.285
 skips it for `claude-haiku-5-5`, and 2.1.294 runs it. A
-codex or grok member may carry `advisor`; it only takes effect if `on_unavailable` falls that
+codex, grok or agy member may carry `advisor`; it only takes effect if `on_unavailable` falls that
 member back to claude.
 
 The `advisor` column of `/delegation` shows how many times each claude member called it.
@@ -204,7 +205,7 @@ its permission rule in the member's `allowed_tools`, which the claude adapter pa
 The rules add to your own allowlist and do not change the mode. The loader refuses an editing
 tool (`Edit`, `Write`, `NotebookEdit`) in a read-only member's list, and `allowed_tools` on a
 `none` member, which has no clone to run in. It also refuses a rule that allows every Bash
-command (`Bash`, `Bash(*)`) on a read-only member. Codex and grok members ignore it.
+command (`Bash`, `Bash(*)`) on a read-only member. Codex, grok and agy members ignore it.
 
 Another team's config is trusted the same way as its `permission_mode`: a team you delegate to
 can widen its own read-only members' commands, and those commands run on this machine. Delegate

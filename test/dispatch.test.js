@@ -619,6 +619,34 @@ test('a delegation is appended to the run log as one tree, with each manager rou
     assert.equal(tree.delegated[0].usage.advisor_calls, 2);
     assert.equal('diff' in tree, false);
     assert.equal('workspace' in tree.delegated[0], false);
+    // claude reports no token total, so the summed usage gets no tokens key
+    assert.equal('tokens' in tree.usage, false);
+  });
+});
+
+test("a manager's token totals are summed across its rounds", async () => {
+  // The agy adapter reports usage.tokens, which the report's tokens column reads.
+  await withWorkspaceRoot(async () => {
+    const usage = (tokens) => ({
+      model: 'gemini-4-hydrogen-medium', duration_ms: 1000, turns: 2, cost_usd: null,
+      session_id: `s-${tokens}`, tokens,
+      models: { 'gemini-4-hydrogen-medium': { input_tokens: tokens - 10, output_tokens: 10, cost_usd: null } }
+    });
+    const { root, script } = project({
+      by_member: {
+        'eng-lead': [
+          { status: 'delegating', delegations: [{ to: 'implementer', task: 'build it' }], usage: usage(100) },
+          { status: 'ok', summary: 'synthesized', usage: usage(40) }
+        ],
+        implementer: { status: 'ok', summary: 'built', usage: usage(7) }
+      }
+    });
+    await run(root, script, 'eng-lead');
+    const { tree } = readRuns(root)[0];
+    assert.equal(tree.usage.tokens, 140);
+    assert.equal(tree.usage.cost_usd, null);
+    assert.deepEqual(tree.usage.models['gemini-4-hydrogen-medium'], { input_tokens: 120, output_tokens: 20, cost_usd: null });
+    assert.equal(tree.delegated[0].usage.tokens, 7);
   });
 });
 

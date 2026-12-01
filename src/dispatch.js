@@ -137,6 +137,8 @@ function addUsage(total, u) {
   // The first round that could tell keeps the model and whether the advisor was skipped; a
   // member does not change either between rounds.
   const skipped = total.advisor_skipped ?? u.advisor_skipped;
+  // Only the agy adapter reports a token total; the report's tokens column reads it.
+  const tokens = sum(total.tokens, u.tokens);
   return {
     model: total.model ?? u.model ?? null,
     duration_ms: sum(total.duration_ms, u.duration_ms),
@@ -146,6 +148,7 @@ function addUsage(total, u) {
     session_ids: [...(total.session_ids ?? [total.session_id]), u.session_id],
     advisor_calls: sum(total.advisor_calls, u.advisor_calls),
     ...(skipped !== undefined ? { advisor_skipped: skipped } : {}),
+    ...(tokens != null ? { tokens } : {}),
     models
   };
 }
