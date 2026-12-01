@@ -227,6 +227,7 @@ if (sub === 'probe') {
 
       process.stdout.write(JSON.stringify({
         ...answerOutcome(summary, brief),
+        ...(brief.advisor ? { advisor_trace: r.stdout.toString().slice(-16000) } : {}),
         findings: [],
         checked_sound: [],
         artifacts: art,

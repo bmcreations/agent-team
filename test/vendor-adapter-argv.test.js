@@ -117,7 +117,7 @@ for (const a of ADAPTERS) {
 }
 
 for (const a of ADAPTERS) {
-  test(`adapters/${a.agent}: an advisor is ignored, since it is a Claude Code setting`, () => {
+  test(`adapters/${a.agent}: the dispatcher advisor adds no vendor CLI flags`, () => {
     const plain = argvFor(a, {});
     const withAdvisor = argvFor(a, { advisor: 'opus' });
     // The cwd differs per run, so compare with it masked out.

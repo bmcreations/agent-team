@@ -118,7 +118,7 @@ function harnessIssuesSection(canDelegate) {
 export function buildBrief({
   resolved, task, cwd, denyPaths, skillText = null, dialectText = null,
   timeoutSec = 900, depth = 0, maxDepth = 3, priorResults = null, cloud = null, session = null,
-  sourceRoot = null
+  advice = null, sourceRoot = null
 }) {
   if (!Array.isArray(denyPaths) || denyPaths.length === 0) {
     throw new Error(
@@ -144,6 +144,7 @@ export function buildBrief({
     );
   }
   if (resolved.agent === 'claude' && resolved.advisor) sections.push(advisorSection());
+  if (advice) sections.push(`# Advisor\n\n${advice}`);
   sections.push(harnessIssuesSection(canDelegate));
   sections.push(`# Task\n\n${task}`);
 

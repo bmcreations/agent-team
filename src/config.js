@@ -374,10 +374,8 @@ export function parseConfig(raw, path) {
         );
       }
     }
-    // advisor is serialized into adapters/claude's --settings JSON as advisorModel. Only
-    // adapters/claude reads it; it is accepted on any member because on_unavailable can put a
-    // codex or grok member on claude. Whether the advisor is at least as capable as the
-    // executor model, as Claude Code requires, is not checkable here.
+    // Both native advisorModel and dispatcher consultations take a Claude model name.
+    // The local CLI resolves aliases and checks model availability when it runs.
     if (m.advisor !== undefined && m.advisor !== null) {
       if (typeof m.advisor !== 'string' || m.advisor === '') {
         throw new Error(
@@ -460,7 +458,7 @@ export function parseConfig(raw, path) {
     // (auto when unset). Only its type is checked, since the CLI's list of modes changes.
     // Read-only and "none" members always run in dontAsk with the editing tools removed, so
     // setting it there is refused
-    // rather than silently ignored. Like advisor, codex, grok and agy members may carry it for
+    // rather than silently ignored. Non-Claude members may carry it for
     // the on_unavailable fallback to claude.
     if (m.permission_mode !== undefined && m.permission_mode !== null) {
       if (typeof m.permission_mode !== 'string' || m.permission_mode === '') {

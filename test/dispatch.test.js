@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readdirSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { dispatch, retargetPaths, treeChanged } from '../src/dispatch.js';
@@ -828,4 +828,96 @@ test('a team with no config is refused with its path', async () => {
     app: { members: { android: { team: '../android', reports_to: 'lead' } } }
   });
   await assert.rejects(() => run(app.root, app.script, 'android'), /no agent-team config for team "\.\.\/android"/);
+});
+
+// Exercise both shipped adapters through dispatch, replacing only the vendor binaries.
+async function advisorReview({ advisor = 'fable', post = 'ACCEPT', fail = false } = {}) {
+  const { root } = project({}, { members: {
+    reviewer: { agent: 'codex', isolation: 'read-only', deliverable: 'review', advisor }
+  } });
+  const bin = mkdtempSync(join(tmpdir(), 'at-advisor-'));
+  const calls = join(bin, 'calls.jsonl');
+  const stub = (name, body) => writeFileSync(join(bin, name), [
+    '#!/usr/bin/env node', "const fs = require('node:fs');", 'const argv = process.argv.slice(2);',
+    'const record = (data) => fs.appendFileSync(process.env.CALLS, JSON.stringify(data) + "\\n");',
+    body
+  ].join('\n'), { mode: 0o755 });
+  stub('codex', `
+    if (argv[0] === '--version') process.exit(0);
+    record({ vendor: 'codex', brief: argv.at(-1) });
+    fs.writeFileSync(argv[argv.indexOf('-o') + 1], argv.at(-1).includes('# Advisor feedback') ? 'revised' : 'initial');
+    console.log(JSON.stringify({ detail: 'x'.repeat(20000), event: 'tool completed' }));
+    console.error('private stderr');
+  `);
+  stub('claude', `
+    const input = JSON.parse(fs.readFileSync(0, 'utf8'));
+    record({ vendor: 'claude', argv, input });
+    if (process.env.FAIL === 'true') { console.error('advisor unavailable'); process.exit(1); }
+    console.log(JSON.stringify({
+      result: input.answer ? process.env.POST : 'Check zero.',
+      total_cost_usd: 0.125,
+      modelUsage: { 'resolved-fable': { inputTokens: 2, cacheReadInputTokens: 3, outputTokens: 1, costUSD: 0.125 } }
+    }));
+  `);
+  const result = await dispatch({
+    projectRoot: root, member: 'reviewer', task: 'Review arithmetic', adapterDir,
+    env: { PATH: bin + ':' + process.env.PATH, AGENT_TEAM_CODEX_BIN: join(bin, 'codex'),
+      CODEX_API_KEY: 'fixture', CALLS: calls, POST: post, FAIL: String(fail) }
+  });
+  return { result, calls: readFileSync(calls, 'utf8').trim().split('\n').map(JSON.parse) };
+}
+
+test('dispatcher injects pre advice and an accepted Codex answer takes one member run', async () => {
+  const { calls, result } = await advisorReview();
+  assert.deepEqual(calls.map(c => c.vendor), ['claude', 'codex', 'claude']);
+  for (const { argv } of [calls[0], calls[2]]) {
+    assert.equal(argv[argv.indexOf('--model') + 1], 'fable');
+    assert.equal(argv[argv.indexOf('--tools') + 1], '');
+    assert.ok(argv.includes('--safe-mode') && argv.includes('--strict-mcp-config'));
+  }
+  assert.match(calls[0].input.brief, /Review arithmetic/);
+  assert.match(calls[1].brief, /# Advisor\n\nCheck zero\./);
+  assert.equal(calls[2].input.brief, calls[1].brief);
+  assert.equal(calls[2].input.answer, 'initial');
+  assert.match(calls[2].input.trace, /tool completed/);
+  assert.doesNotMatch(calls[2].input.trace, /private stderr/);
+  assert.equal(calls[2].input.trace.length, 16000);
+  assert.equal(result.status, 'ok');
+  assert.equal(result.advisor, 'fable');
+  assert.equal(result.usage.advisor_calls, 2);
+  assert.equal(result.usage.advisor_reran, false);
+  assert.equal(result.usage.advisor_skipped, false);
+  assert.deepEqual(result.usage.models['resolved-fable'], { input_tokens: 10, output_tokens: 2, cost_usd: 0.25 });
+});
+
+test('blocking advisor feedback goes to exactly one fresh member run', async () => {
+  const { calls, result } = await advisorReview({ post: 'BLOCK\nGive a counterexample.' });
+  assert.deepEqual(calls.map(c => c.vendor), ['claude', 'codex', 'claude', 'codex']);
+  assert.match(calls[3].brief, /Give a counterexample\./);
+  assert.equal(result.summary, 'revised');
+  assert.equal(result.usage.advisor_reran, true);
+});
+
+test('an unavailable advisor leaves the member running and records the failed stage', async () => {
+  const { result, calls } = await advisorReview({ fail: true });
+  assert.deepEqual(calls.map(c => c.vendor), ['claude', 'codex']);
+  assert.equal(result.status, 'ok');
+  assert.equal(result.summary, 'initial');
+  assert.equal(result.usage.advisor_calls, 0);
+  assert.match(result.usage.advisor_skipped, /pre: advisor unavailable/);
+});
+
+test('an invalid verdict preserves the member answer and advisor usage', async () => {
+  const { result, calls } = await advisorReview({ post: 'Maybe' });
+  assert.equal(calls.length, 3);
+  assert.equal(result.summary, 'initial');
+  assert.equal(result.usage.advisor_calls, 2);
+  assert.equal(result.usage.advisor_skipped, 'post: invalid verdict');
+});
+
+test('a member without a configured advisor makes no advisor calls', async () => {
+  const { result, calls } = await advisorReview({ advisor: null });
+  assert.deepEqual(calls.map(c => c.vendor), ['codex']);
+  assert.doesNotMatch(calls[0].brief, /# Advisor/);
+  assert.equal(result.usage, null);
 });

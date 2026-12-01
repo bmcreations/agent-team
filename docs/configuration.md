@@ -86,7 +86,7 @@ directory name and a git branch name.
 | `model` | no | the CLI's default | Passed to the CLI as written. An alias like `sonnet` follows the CLI's own resolution; a full model ID pins it. Dropped if `on_unavailable` moves the member to another vendor's agent. See [`fallback`](#fallback). |
 | `effort` | no | the CLI's default | Reasoning effort, passed to the CLI as written. See [Effort](#effort). Dropped with `model`. |
 | `fallback` | no | | `{ "model": ..., "effort": ... }` used in place of `model` and `effort` when `on_unavailable` swaps the agent. See [`fallback`](#fallback). |
-| `advisor` | no | the user's `advisorModel` | Claude only. See [Advisor](#advisor). |
+| `advisor` | no | local claude inherits the user's `advisorModel` | Claude model to consult. See [Advisor](#advisor). |
 | `permission_mode` | no | `auto` | Claude only, and only on `workspace` members. See [Permission mode](#permission_mode). |
 | `allowed_tools` | no | none | Claude only. Permission rules added for this member, such as `"Bash(npm test:*)"`. See [Permission mode](#permission_mode). |
 
@@ -142,7 +142,7 @@ A model may accept only part of its vendor's range.
 
 ### Advisor
 
-`advisor` sets Claude Code's `advisorModel` for this member's run, through
+On the local `claude` adapter, `advisor` sets Claude Code's `advisorModel` for this member's run, through
 `--settings '{"advisorModel":"<value>"}'`. Without it, a claude member inherits whatever the
 user's `~/.claude/settings.json` sets. `fable`, `opus` and `sonnet` are values Claude Code
 accepts. A claude member with `advisor` set also gets an `# Advisor` section in its brief,
@@ -152,11 +152,18 @@ final answer.
 Claude Code skips the advisor, without failing the run, when it is less capable than the
 member's model, when the account does not have the feature, or on a third-party provider. It
 also skips it for a model missing from the installed CLI's model catalog: Claude Code 2.1.285
-skips it for `claude-haiku-5-5`, and 2.1.294 runs it. A
-codex, grok or agy member may carry `advisor`; it only takes effect if `on_unavailable` falls that
-member back to claude.
+skips it for `claude-haiku-5-5`, and 2.1.294 runs it.
 
-The `advisor` column of `/delegation` shows how many times each claude member called it.
+For a non-Claude member, setting `advisor` asks the dispatcher to run `claude --model <advisor>`
+before the member starts and after it returns an answer. The first call reads the brief and
+adds advice under `# Advisor`. The second reads the member's brief and answer. With Codex it
+also sees the last 16,000 characters of the JSON event stream. With agy and other adapters it
+has only the brief and answer. Both calls are text-only, with tools disabled.
+
+If the advisor flags blocking problems, the dispatcher appends them to the brief and runs
+the member once more in the same workspace. That run counts toward `max_delegations`. The
+second answer is final. If a consultation fails, the member's run continues
+and `usage.advisor_skipped` records the stage and reason. Omitting `advisor` skips both calls.
 
 ### `fallback`
 
@@ -176,7 +183,7 @@ Both keys are optional, and a key left out gets the fallback agent's default. Be
 own adapters (`claude`, `claude-cloud`, `claude-session`), which take the same model names,
 `model` and `effort` carry over, and `fallback` replaces only the keys it sets. `fallback` is only
 read after a swap, and its values go to whichever agent `on_unavailable` names. `advisor` is not
-part of it, because the member's own `advisor` already applies once it runs on claude.
+part of it. The member keeps its advisor and the resolved agent determines how it is consulted.
 
 The run's `warning` names the model that ran:
 `agent "codex" unavailable; fell back to "claude" with model "sonnet"`, or

@@ -5,7 +5,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { loadConfig, parseConfig, findConfig, CONFIG_RELPATH, CLOUD_AGENT } from './config.js';
 import { cloudTarget, deniedInCloud, localRepoKey, parseGithubRepo, remoteTeamSource } from './cloud.js';
-import { resolveMember } from './resolve.js';
+import { resolveMember, CLAUDE_AGENTS } from './resolve.js';
 import { createWorkspace, pruneWorkspace, runLogPath, mainCheckoutRoot } from './workspace.js';
 import { buildBrief, loadDialect } from './brief.js';
 import { runAdapter, DEFAULT_TIMEOUT_MS } from './adapter.js';
@@ -521,6 +521,27 @@ export async function runMember({ preresolved = null, ...ctx }) {
   let usage = null;
   const started = Date.now();
 
+  const externalAdvisor = resolved.advisor && !CLAUDE_AGENTS.has(resolved.agent);
+  let advice = null;
+  let blocking = null;
+  let advisorCalls = 0;
+  let advisorSkipped = false;
+  let advisorReran = false;
+  let advisorUsage = null;
+
+  async function consult(phase, input) {
+    const response = await runAdapter(adapterPath(adapterDir, 'claude'), 'advise', {
+      brief: { model: resolved.advisor, phase, prompt: JSON.stringify(input) }, timeoutMs, env
+    });
+    advisorUsage = addUsage(advisorUsage, response.usage);
+    if (response.status !== 'ok' || typeof response.summary !== 'string' || !response.summary.trim()) {
+      advisorSkipped = `${phase}: ${clip(response.summary || 'claude returned no answer', 500)}`;
+      return null;
+    }
+    advisorCalls++;
+    return response.summary.trim();
+  }
+
   try {
     for (;;) {
       if (budget.runs <= 0) {
@@ -533,11 +554,21 @@ export async function runMember({ preresolved = null, ...ctx }) {
       budget.runs -= 1;
       rounds += 1;
 
-      const brief = buildBrief({
+      const makeBrief = () => buildBrief({
         resolved, task, cwd: workspace.dir, denyPaths: config.deny_paths,
         skillText, dialectText, timeoutSec: Math.floor(timeoutMs / 1000),
-        depth, maxDepth, priorResults, cloud, session, sourceRoot
+        depth, maxDepth, priorResults, cloud, session, sourceRoot, advice
       });
+
+      let brief = makeBrief();
+      if (externalAdvisor && rounds === 1) {
+        advice = await consult('pre', { brief: brief.task });
+        if (advice) brief = makeBrief();
+      }
+      if (blocking) {
+        brief.task += `\n\n# Advisor feedback\n\n${blocking}`;
+        advisorReran = true;
+      }
 
       // Who is running, for agent-team's report_issue tool in the member's session
       // (src/feedback.js): it files the report under this run and member.
@@ -548,12 +579,25 @@ export async function runMember({ preresolved = null, ...ctx }) {
           ...(sourceRoot ? { AGENT_TEAM_SOURCE_ROOT: sourceRoot } : {})
         }
       });
+      const trace = result.advisor_trace;
+      delete result.advisor_trace;
       usage = addUsage(usage, result.usage);
       issues.push(...detectRoundIssues(result));
       const taken = takeMemberIssues(result);
       issues.push(...taken.issues);
       if (taken.summary !== result.summary) result = { ...result, summary: taken.summary };
 
+      if (externalAdvisor && result.status === 'ok' && !advisorSkipped && !advisorReran) {
+        const verdict = await consult('post', {
+          brief: brief.task, answer: result.summary,
+          ...(resolved.agent === 'codex' && typeof trace === 'string' ? { trace: trace.slice(-16000) } : {})
+        });
+        if (verdict && verdict !== 'ACCEPT') {
+          blocking = /^BLOCK\r?\n([\s\S]+)$/.exec(verdict)?.[1].trim();
+          if (blocking) continue; // the next member run spends the usual delegation budget
+          advisorSkipped = 'post: invalid verdict';
+        }
+      }
       if (result.status !== 'delegating') break;
 
       const requests = result.delegations ?? [];
@@ -603,6 +647,13 @@ export async function runMember({ preresolved = null, ...ctx }) {
       }));
     }
 
+    if (externalAdvisor) {
+      const combined = addUsage(usage, advisorUsage);
+      usage = {
+        ...usage, models: combined?.models ?? {}, cost_usd: combined?.cost_usd ?? null,
+        advisor_calls: advisorCalls, advisor_skipped: advisorSkipped, advisor_reran: advisorReran
+      };
+    }
     result = unearnedOk(result, {
       member, deliverable: config.members[member]?.deliverable, workspace, priorResults
     });

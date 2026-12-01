@@ -131,7 +131,7 @@ prompted with, built from these sections in order, each present only when it app
 4. The bound skill's `SKILL.md`, from `skill`.
 5. `# Delegating`, for a member with reports.
 6. `# Results from your reports`, when the member is called back after delegating.
-7. `# Advisor`, for a claude member with `advisor` set.
+7. `# Advisor`, with native instructions for a local claude member or advice from a dispatcher consultation.
 8. `# Harness issues`, always. It asks the member to end its final answer with a
    `harness_issues` block when agent-team got in its way. See [Harness issues](harness-issues.md).
 9. `# Task`.
@@ -226,7 +226,7 @@ Config errors and dispatcher refusals come back in the same shape,
 | `droppedSymlinks` | dispatcher | Tracked symlinks removed from the workspace. If the task needed one, this is why it failed. |
 | `depth` | dispatcher | `0` for the member you dispatched. |
 | `model`, `advisor` | dispatcher | The member's configured `model` and `advisor`, or `null`. After a fallback, the model the fallback agent ran with. See [`fallback`](configuration.md#fallback). |
-| `usage` | claude and agy adapters | Duration, turns and per-model tokens; cost and advisor calls from claude, a `tokens` total from agy. A manager's rounds are summed. See [claude](adapters.md#claude) and [agy](adapters.md#agy). |
+| `usage` | dispatcher and adapters | Duration, turns and per-model tokens; cost and advisor calls from claude, a `tokens` total from agy. Dispatcher advisor consultations add per-model usage, a call count, a skip reason and whether the member ran again. A manager's rounds are summed. See [claude](adapters.md#claude) and [agy](adapters.md#agy). |
 | `elapsed_ms` | dispatcher | Wall time for the member, including the reports it waited on. |
 | `delegated` | dispatcher | Full results of every report that ran, in order. |
 | `harness_issues` | dispatcher | Problems with agent-team itself that the run hit, from the members and from dispatch. On the top-level result, the whole tree's; on a report's result, its own. See [Harness issues](harness-issues.md). |
