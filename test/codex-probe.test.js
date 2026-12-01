@@ -40,7 +40,13 @@ process.stdin.on('data', (d) => {
     else reply({ id: m.id, result: chatgpt });
   }
 });
-process.stdin.on('end', () => process.exit(0));
+// slow-exit stands in for codex saving a refreshed auth.json after stdin closes; ignore-eof
+// never exits on its own (bounded so a leaked stub can't outlive the suite).
+process.stdin.on('end', () => {
+  if (mode === 'slow-exit') return setTimeout(() => { record('exited'); process.exit(0); }, 300);
+  if (mode === 'ignore-eof') return setTimeout(() => process.exit(0), 20_000);
+  process.exit(0);
+});
 `;
 
 const jwt = (payload) => ['{"alg":"none"}', JSON.stringify(payload), ''].map((s) => Buffer.from(s).toString('base64url')).join('.');
@@ -70,7 +76,8 @@ function probe(mode, { tokenExp = null, env = {} } = {}) {
   return {
     status: r.status, stdout: r.stdout, stderr: r.stderr, elapsed: Date.now() - started,
     starts: lines.filter((l) => l === 'app-server').length,
-    requests: lines.filter((l) => l !== 'app-server').map((l) => JSON.parse(l))
+    exited: lines.includes('exited'),
+    requests: lines.filter((l) => l.startsWith('{')).map((l) => JSON.parse(l))
   };
 }
 
@@ -120,6 +127,16 @@ test('codex probe: passes within dispatch\'s 30s limit when app-server never ans
   const r = probe('hang');
   assert.equal(r.status, 0, r.stderr);
   assert.ok(r.elapsed < 15_000, `took ${r.elapsed}ms`);
+});
+
+test('codex probe: lets app-server exit on its own after answering, and kills it if it does not', () => {
+  const slow = probe('slow-exit');
+  assert.equal(slow.status, 0, slow.stderr);
+  assert.ok(slow.exited, 'app-server was killed before it could exit');
+
+  const stuck = probe('ignore-eof');
+  assert.equal(stuck.status, 0, stuck.stderr);
+  assert.ok(stuck.elapsed < 8_000, `took ${stuck.elapsed}ms`);
 });
 
 test('codex probe: skips the login check when an API key is in the environment', () => {
