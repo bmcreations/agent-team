@@ -38,8 +38,8 @@ vendor CLI signals a login failure differently — so say plainly that the first
 against a member is what actually proves its credentials.
 
 Assign unavailable agents anyway if the user wants them — `on_unavailable` degrades to Claude with a
-warning — but tell the user which members will not run as configured, and which only passed the
-binary-found check above.
+warning, on Claude's default model unless the member sets `fallback` — but tell the user which
+members will not run as configured, and which only passed the binary-found check above.
 
 The claude probe does not check the advisor either. An installed CLI that does not rank a member's
 model for the advisor runs the member without one, and the run still succeeds. If the user wants
@@ -134,6 +134,10 @@ config's:
 
 A model may accept only part of its vendor's range. The loader checks that `effort` is a string,
 not that the level exists, so a bad level fails on the member's first run.
+
+If `on_unavailable` falls a codex or grok member back to claude, its `model` and `effort` are
+dropped and claude runs its own defaults. To keep a fallen-back member on a chosen model, give it
+`"fallback": { "model": "sonnet", "effort": "medium" }`; either key can be left out.
 
 `advisor` is optional and only used when the member runs on claude. It sets Claude Code's
 `advisorModel` for that member's run, so a member can get a different advisor from the one in

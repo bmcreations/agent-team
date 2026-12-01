@@ -42,7 +42,7 @@ characters.
 | `permission_denied` | The claude adapter reported refused tool calls (`permission_denials`). |
 | `dropped_symlinks` | Tracked symlinks were removed from the member's workspace. |
 | `unmatched_deny_paths` | A `deny_paths` entry won no file. Logged once per run, not once per member. |
-| `agent_fallback` | The configured agent was unavailable and the member ran on another (`warning`). |
+| `agent_fallback` | The configured agent was unavailable and the member ran on another (`warning`, which names the model it ran). |
 | `adapter_exit` | The adapter could not be spawned, exited non-zero, or printed no JSON object. |
 | `dispatch_error` | Dispatch threw before the member's work began, for example on a config error. |
 | `unknown_command` | `agent-team` was run with a command it does not have, and exited `2`. |

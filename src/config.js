@@ -198,6 +198,8 @@ function validateDenyPath(entry, path) {
 // member runs belongs to the other team's config, so it is refused rather than ignored.
 const BRANCH_RE = /^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$/;
 const TEAM_FIELDS = new Set(['team', 'member', 'ref', 'reports_to', 'title', 'charter']);
+// What a member's "fallback" block may set for the on_unavailable agent.
+const FALLBACK_FIELDS = ['model', 'effort'];
 
 function validateTeamMember(m, name, path) {
   if (typeof m.team !== 'string' || m.team === '') {
@@ -365,6 +367,34 @@ export function parseConfig(raw, path) {
         throw new Error(
           `${path}: member "${name}": "advisor" must be a non-empty string — got ${JSON.stringify(m.advisor)}`
         );
+      }
+    }
+    // fallback replaces model and effort when on_unavailable swaps the member's agent
+    // (src/resolve.js), so its values reach the fallback agent's CLI the same way and get the
+    // same check. An unknown key is refused: a typo such as "modle" would otherwise run the
+    // fallback agent on its default model without saying so.
+    if (m.fallback !== undefined && m.fallback !== null) {
+      if (typeof m.fallback !== 'object' || Array.isArray(m.fallback)) {
+        throw new Error(
+          `${path}: member "${name}": "fallback" must be an object with "model" and/or "effort" — ` +
+          `got ${JSON.stringify(m.fallback)}`
+        );
+      }
+      const extra = Object.keys(m.fallback).filter((k) => !FALLBACK_FIELDS.includes(k));
+      if (extra.length > 0) {
+        throw new Error(
+          `${path}: member "${name}": "fallback" only takes ${FALLBACK_FIELDS.join(', ')} — ` +
+          `got ${extra.join(', ')}`
+        );
+      }
+      for (const field of FALLBACK_FIELDS) {
+        const value = m.fallback[field];
+        if (value !== undefined && value !== null && (typeof value !== 'string' || value === '')) {
+          throw new Error(
+            `${path}: member "${name}": "fallback.${field}" must be a non-empty string — ` +
+            `got ${JSON.stringify(value)}`
+          );
+        }
       }
     }
     // src/resolve.js does `(member.distinct_from ?? []).filter(...)`, which throws a raw
