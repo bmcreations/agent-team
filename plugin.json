@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "agent-team",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Member-based delegation across rival agent CLIs",
   "author": { "name": "bmcreations" },
   "license": "Apache-2.0",
