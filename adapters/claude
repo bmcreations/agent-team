@@ -62,8 +62,11 @@ if (rawDiffMaxBufferOverride !== undefined) {
 // After a timeout there is no envelope, so the transcript is all that says what the member
 // was doing: how many responses it got from the model, when it last wrote anything, and which
 // tool calls had no result yet when it was stopped. Claude Code writes the transcript as it
-// goes, and `claude` exits on SIGTERM without losing it.
-function readTranscript(sessionId) {
+// goes, and `claude` exits on SIGTERM without losing it. On that SIGTERM it also kills the
+// running tool, writes a result for it ("Exit code 137") and appends a few rows of its own.
+// Rows stamped at or after `stoppedAt` (epoch ms) are that shutdown, so they neither answer a
+// tool call nor count as activity.
+function readTranscript(sessionId, stoppedAt = Infinity) {
   const none = { advisor_calls: null, model: null, turns: null, last_at: null, running: [] };
   if (!sessionId) return none;
   const projects = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects');
@@ -85,7 +88,10 @@ function readTranscript(sessionId) {
     if (!line.trim()) continue;
     let row;
     try { row = JSON.parse(line); } catch { continue; /* a torn last line is skipped */ }
-    if (typeof row?.timestamp === 'string') lastAt = row.timestamp;
+    if (typeof row?.timestamp === 'string') {
+      if (Date.parse(row.timestamp) >= stoppedAt) continue;
+      lastAt = row.timestamp;
+    }
     const content = Array.isArray(row?.message?.content) ? row.message.content : [];
     if (row?.type === 'assistant') {
       // Claude Code writes its own error messages as "<synthetic>" assistant lines.
@@ -255,7 +261,7 @@ if (sub === 'probe') {
       // spawnSync's own timer is the only source of ETIMEDOUT: an outside kill sets a signal
       // and no error. Claude Code 2.1.332 traps the SIGTERM and exits 143, so the exit code is
       // not null here; ETIMEDOUT is checked before it for that reason.
-      const t = readTranscript(sessionId);
+      const t = readTranscript(sessionId, started + timeoutMs);
       const did = t.turns == null
         ? 'its session transcript was not found'
         : `${t.turns} model response(s), last activity ${t.last_at ?? 'unknown'}` +

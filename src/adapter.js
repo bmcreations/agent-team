@@ -76,7 +76,10 @@ export function runAdapter(execPath, subcommand, {
             stderr: err
           });
         } else {
-          finish({ ...parsed, stderr: err });
+          // A vendor CLI that hit the adapter's own timer is a timeout, whichever status the
+          // adapter chose, so the report counts it with the dispatcher's timeouts.
+          const status = parsed.status === 'failed' && parsed.timed_out === true ? 'timeout' : parsed.status;
+          finish({ ...parsed, status, stderr: err });
         }
       } catch {
         finish({

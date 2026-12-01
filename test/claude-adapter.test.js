@@ -534,7 +534,8 @@ test('a hung claude is reported as a timeout, distinctly from a missing binary o
 
 // A claude that starts a Bash call and never finishes it, as the three explorer timeouts in
 // #40 did. It writes its transcript under the session id the adapter passes, as Claude Code
-// does while it runs.
+// does while it runs. On SIGTERM it does what Claude Code 2.1.332 does: kills the tool, writes
+// its result ("Exit code 137") and a row of its own, then exits 143.
 function createStuckClaudeStub() {
   const stubDir = mkdtempSync(join(tmpdir(), 'agent-team-claude-stuck-'));
   const stubPath = join(stubDir, 'claude');
@@ -556,7 +557,14 @@ function createStuckClaudeStub() {
     "const id = process.argv[process.argv.indexOf('--session-id') + 1];",
     "const dir = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', '-stuck-cwd');",
     'fs.mkdirSync(dir, { recursive: true });',
-    `fs.writeFileSync(path.join(dir, id + '.jsonl'), ${JSON.stringify(rows.map((r) => JSON.stringify(r)).join('\n'))});`,
+    "const file = path.join(dir, id + '.jsonl');",
+    `fs.writeFileSync(file, ${JSON.stringify(rows.map((r) => JSON.stringify(r)).join('\n'))} + '\\n');`,
+    "process.on('SIGTERM', () => {",
+    '  const at = new Date().toISOString();',
+    "  fs.appendFileSync(file, JSON.stringify({ type: 'user', timestamp: at, message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_2', content: 'Exit code 137', is_error: true }] } }) + '\\n');",
+    "  fs.appendFileSync(file, JSON.stringify({ type: 'attachment', timestamp: at }) + '\\n');",
+    '  process.exit(143);',
+    '});',
     'setInterval(() => {}, 1000);',
     ''
   ].join('\n'));
