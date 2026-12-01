@@ -145,10 +145,11 @@ outcome passes, including no answer within 10 seconds. With `CODEX_API_KEY` or `
 set, the login check is skipped.
 
 `summary` is codex's last message, written with `-o` to `last-message.txt` beside the log.
-When codex exits non-zero it writes nothing to stderr, and `summary` is `codex exited <n>:`
-followed by the message of the last `turn.failed` event, else the last `error` event. A message
-about a usage limit or spent credits also sets `usage_limit`, with `retry_at` the text after
-"try again at" (`5:20 PM`, with no date or time zone).
+A failed turn exits 1 with nothing on stderr, so on a non-zero exit `summary` is
+`codex exited <n>:` followed by the message of the last `turn.failed` event, else the last
+`error` event. A message about a usage limit or spent credits also sets `usage_limit`, with
+`retry_at` the text after "try again at". In the one reported limit message that was `5:20 PM`,
+with no date or time zone, so `retry_at` is not converted to a timestamp.
 For the post-answer advisor call, the adapter supplies the last 16,000 characters of JSONL stdout.
 `permission_mode` and `source_root` are ignored.
 
