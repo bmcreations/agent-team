@@ -1,0 +1,310 @@
+#!/usr/bin/env node
+import { readFileSync, mkdtempSync, writeFileSync, existsSync, realpathSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { answerOutcome } from '../src/delegation.js';
+import { gitDiff as readDiff } from '../src/diffbase.js';
+
+// Antigravity's CLI, which runs Google's Gemini models. PATH is the contract; the env var is
+// the escape hatch for a non-PATH install, as for codex and grok. agy installs to ~/.local/bin.
+const BIN = process.env.AGENT_TEAM_AGY_BIN || 'agy';
+const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
+
+const sub = process.argv[2];
+
+// Observed on agy 1.5.21 (`agy --help`, and runs against gemini-4-hydrogen-*):
+//
+//   -p <prompt> --output-format json   one JSON object on stdout when the run ends:
+//       conversation_id, status (SUCCESS|ERROR), response, error, duration_seconds, num_turns,
+//       usage {input_tokens, output_tokens, thinking_tokens, cache_read_tokens, total_tokens},
+//       finished_reason
+//   --model <id> --effort <level>      `agy models` lists gemini-4-hydrogen-{low,medium,high,xhigh}.
+//       The effort is part of the id: `--model gemini-4-hydrogen --effort high` logs
+//       'model alias "gemini-4-hydrogen" resolved to "gemini-4-hydrogen-high"', and a suffixed id
+//       with a different --effort fails with "conflicts with --effort=<level>". Both flags are
+//       passed as written and agy's own error reports a bad pair.
+//   --dangerously-skip-permissions     the only mode that runs tools headless. Without it agy
+//       auto-denies anything that would prompt, including file reads, and exits 0 with
+//       status SUCCESS and an empty response. --mode plan writes an implementation plan to
+//       ~/.gemini and asks for approval instead of answering, so it is no read-only mode.
+//   --print-timeout <dur>              agy stops itself, prints the partial response with
+//       finished_reason "print_timeout", and exits 3. It overran the duration by 2-5 s.
+//   --settings <json>                  merged over the user's settings. Permission rules are
+//       {"permissions": {"deny": ["write_file(*)", "command(*)", ...]}}. A deny rule beats any
+//       allow rule whatever its path, so rules cannot confine writes to one directory.
+//   SIGTERM                            agy traps it, prints an envelope with status ERROR and
+//       finished_reason "interrupted", and exits 1 within a second. spawnSync closes the pipes
+//       as it sends the signal, so that envelope is never read here: only --print-timeout
+//       brings back a partial answer.
+
+// How much diff text to keep verbatim in the report — same contract as adapters/claude.
+const DIFF_KEEP_CHARS = 200_000;
+const DIFF_MAX_BUFFER = 20_000_000;
+
+// Tool-permission rules for a read-only member. The rules mechanism is the whole guard where
+// Seatbelt is unavailable, so it also takes away the shell (command), MCP servers and URL
+// downloads, any of which can write. Under Seatbelt the kernel refuses writes, so the shell
+// stays and the member can run git log and grep; the rules only keep it from trying.
+const READ_ONLY_RULES = {
+  seatbelt: ['write_file(*)', 'mcp(*)'],
+  rules: ['write_file(*)', 'command(*)', 'mcp(*)', 'execute_url(*)', 'download_url(*)']
+};
+
+// Every write is refused except to agy's own state, the temp directories and /dev; then the
+// workspace and the source checkout are refused again, since a workspace can sit under a temp
+// directory. Seatbelt matches resolved paths, so every path parameter is passed through
+// realpath: /var/folders is a symlink to /private/var/folders, and an unresolved path would
+// deny nothing. agy's tools run in its own process, so the kernel refuses its file tools and
+// its shell alike.
+const SEATBELT_PROFILE = [
+  '(version 1)',
+  '(allow default)',
+  '(deny file-write*)',
+  '(allow file-write* (subpath (param "AGY_HOME")) (subpath (param "TMP"))',
+  '  (subpath "/private/tmp") (subpath "/private/var/folders") (subpath "/dev"))',
+  '(deny file-write* (subpath (param "CWD")) (subpath (param "SOURCE")))'
+].join('\n');
+
+// Seatbelt on macOS, rules elsewhere. AGENT_TEAM_AGY_READ_ONLY picks one, for tests.
+function readOnlyMechanism() {
+  const forced = process.env.AGENT_TEAM_AGY_READ_ONLY;
+  if (forced === 'seatbelt' || forced === 'rules') return forced;
+  return process.platform === 'darwin' && existsSync(SANDBOX_EXEC) ? 'seatbelt' : 'rules';
+}
+
+const real = (p) => { try { return realpathSync(p); } catch { return p; } };
+
+// The last non-empty line of a text, for a run that ended without an envelope.
+const lastLine = (text) => text.split('\n').map((l) => l.trim()).filter(Boolean).pop() ?? null;
+
+// The envelope is the only thing on stdout with --output-format json; the last line that
+// parses is taken in case agy ever logs above it.
+function parseEnvelope(text) {
+  for (const line of [text.trim(), ...text.trim().split('\n').reverse()]) {
+    try {
+      const v = JSON.parse(line);
+      if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+    } catch { /* not this line */ }
+  }
+  return null;
+}
+
+// agy prints `AGY_ERROR: {...}` on stderr for a failure it classifies, such as print_timeout.
+function agyError(stderr) {
+  const m = stderr.match(/^AGY_ERROR: (\{.*\})$/m);
+  if (!m) return null;
+  try { return JSON.parse(m[1]); } catch { return null; }
+}
+
+// The model agy resolved, from its log: an alias with --effort resolves to a suffixed id.
+function resolvedModel(agyLog) {
+  let text = '';
+  try { text = readFileSync(agyLog, 'utf8'); } catch { return null; }
+  const all = [...text.matchAll(/Resolving model (\S+)/g)];
+  return all.length ? all[all.length - 1][1] : null;
+}
+
+// What the run log needs from the envelope. agy reports tokens and no cost. Per model,
+// input_tokens includes cache reads, as claude's does; tokens is agy's total_tokens, which
+// is input plus output and leaves cache reads out.
+function usageFrom(envelope, model) {
+  const u = envelope.usage ?? null;
+  return {
+    model,
+    duration_ms: typeof envelope.duration_seconds === 'number'
+      ? Math.round(envelope.duration_seconds * 1000) : null,
+    turns: envelope.num_turns ?? null,
+    cost_usd: null,
+    session_id: envelope.conversation_id ?? null,
+    tokens: u?.total_tokens ?? null,
+    models: u && model
+      ? { [model]: {
+          input_tokens: (u.input_tokens ?? 0) + (u.cache_read_tokens ?? 0),
+          output_tokens: u.output_tokens ?? 0,
+          cost_usd: null
+        } }
+      : {}
+  };
+}
+
+// The workspace's diff and branch, as a result's `artifacts`.
+function artifacts(cwd, logDir) {
+  let diff = '';
+  let diffUnreadable = false;
+  try {
+    diff = readDiff(cwd, join(logDir, 'diff-index'), { maxBuffer: DIFF_MAX_BUFFER });
+  } catch (e) {
+    if (e.code === 'ENOBUFS' || e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+      diffUnreadable = true;
+    }
+  }
+
+  let branch = null;
+  try { branch = execFileSync('git', ['-C', cwd, 'branch', '--show-current'], { stdio: 'pipe' }).toString().trim(); }
+  catch { /* ignore */ }
+  return {
+    branch,
+    diff: diff.slice(0, DIFF_KEEP_CHARS),
+    diff_truncated: diff.length > DIFF_KEEP_CHARS,
+    diff_full_length: diff.length,
+    diff_unreadable: diffUnreadable
+  };
+}
+
+const emit = (obj) => process.stdout.write(JSON.stringify(obj) + '\n', () => process.exit(0));
+
+if (sub === 'probe') {
+  // `--version` passes with no login. `agy models` asks the server: it exits 1 when signed out
+  // and gives up after about 10 s offline, so it proves a login and a connection without
+  // spending a model call. It does not prove quota or capacity; agy has answered a run with
+  // HTTP 503 "No capacity available for model" while `agy models` listed it. The 15 s limit
+  // lets agy report its own offline error and keeps the probe inside dispatch's 30 s.
+  const v = spawnSync(BIN, ['--version'], { stdio: 'pipe', timeout: 5000 });
+  if (v.status !== 0) { process.stderr.write('agy not on PATH\n'); process.exit(1); }
+  const m = spawnSync(BIN, ['models'], { stdio: 'pipe', timeout: 15000 });
+  const ids = m.status === 0
+    ? m.stdout.toString().split('\n').filter((l) => /^\S+\t/.test(l)).map((l) => l.split('\t')[0])
+    : [];
+  if (ids.length === 0) {
+    const why = m.error?.code === 'ETIMEDOUT'
+      ? 'timed out'
+      : lastLine(`${m.stdout ?? ''}\n${m.stderr ?? ''}`) ?? `exited ${m.status}`;
+    process.stderr.write(`agy cannot list its models (not signed in, or offline): ${why}\n`);
+    process.exit(1);
+  }
+  process.stdout.write(`agy ${v.stdout.toString().trim()} (${ids.length} models)\n`, () => process.exit(0));
+} else if (sub === 'capabilities') {
+  emit({ write: true, workspace: true, structured_output: true, tool_dialect: 'agy' });
+} else if (sub === 'run') {
+  const brief = JSON.parse(readFileSync(0, 'utf8'));
+  const logDir = mkdtempSync(join(tmpdir(), 'agent-team-agy-'));
+  const logPath = join(logDir, 'session.log');
+  const agyLog = join(logDir, 'agy.log');
+
+  if (!existsSync(brief.cwd)) {
+    // Same disambiguation as the other adapters: spawnSync's ENOENT is identical for a missing
+    // binary and a missing cwd, so cwd is checked first.
+    writeFileSync(logPath, '');
+    emit({ status: 'failed', summary: `cwd does not exist: ${brief.cwd}`, log_path: logPath });
+  } else {
+    // The dispatcher SIGKILLs this process group when timeout_s runs out, so agy is stopped
+    // sooner, as adapters/claude does, and given --print-timeout below that again, since agy
+    // overran it by a few seconds: its own timeout returns the partial response.
+    const budgetMs = (brief.timeout_s ?? 900) * 1000;
+    const timeoutMs = budgetMs - Math.min(5000, Math.floor(budgetMs / 4));
+    const printTimeoutS = Math.max(1, Math.floor((timeoutMs - Math.min(10000, Math.floor(timeoutMs / 4))) / 1000));
+
+    const args = [
+      '-p', brief.task,
+      '--output-format', 'json',
+      '--dangerously-skip-permissions',
+      '--print-timeout', `${printTimeoutS}s`,
+      '--log-file', agyLog
+    ];
+    if (brief.model) args.push('--model', brief.model);
+    if (brief.effort) args.push('--effort', brief.effort);
+
+    // A workspace member gets every tool with no sandbox, as the brief needs it to build and
+    // commit: agy has no mode that confines writes to the workspace (deny rules beat allow
+    // rules, and --sandbox let the shell write outside cwd), so writes elsewhere are not
+    // enforced. Web search stays on for both kinds of member.
+    let cmd = BIN;
+    let argv = args;
+    const mechanism = brief.read_only ? readOnlyMechanism() : null;
+    if (mechanism) {
+      args.push('--settings', JSON.stringify({ permissions: { deny: READ_ONLY_RULES[mechanism] } }));
+      if (mechanism === 'seatbelt') {
+        const cwd = real(brief.cwd);
+        cmd = SANDBOX_EXEC;
+        argv = [
+          '-D', `AGY_HOME=${real(join(homedir(), '.gemini'))}`,
+          '-D', `TMP=${real(tmpdir())}`,
+          '-D', `CWD=${cwd}`,
+          '-D', `SOURCE=${brief.source_root ? real(brief.source_root) : cwd}`,
+          '-p', SEATBELT_PROFILE,
+          BIN, ...args
+        ];
+      }
+    }
+
+    const r = spawnSync(cmd, argv, {
+      cwd: brief.cwd, stdio: 'pipe', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024
+    });
+    const stdout = (r.stdout ?? '').toString();
+    const stderr = (r.stderr ?? '').toString();
+    writeFileSync(logPath, stdout + stderr);
+
+    const envelope = parseEnvelope(stdout);
+    const usage = envelope ? usageFrom(envelope, resolvedModel(agyLog) ?? brief.model ?? null) : null;
+    const response = typeof envelope?.response === 'string' ? envelope.response : '';
+    const partial = response.trim() ? ` Partial response: ${response}` : '';
+    const classified = agyError(stderr);
+    const sandboxFailure = mechanism === 'seatbelt' && /^sandbox-exec: /m.test(stderr) && !envelope;
+
+    if (r.error?.code === 'ETIMEDOUT') {
+      // spawnSync's own timer is the only source of ETIMEDOUT. agy traps the SIGTERM and exits
+      // 1, so the exit code is not null here; ETIMEDOUT is checked before it for that reason.
+      emit({
+        status: 'timeout', timed_out: true,
+        summary: `agy timed out after ${timeoutMs}ms.`,
+        log_path: logPath
+      });
+    } else if (r.status === null) {
+      let summary;
+      if (r.error?.code === 'ENOENT') {
+        summary = `${cmd === BIN ? 'agy' : 'sandbox-exec'} is not installed or not on PATH (or brief.cwd was removed after being checked)`;
+      } else if (r.signal) {
+        summary = `agy was terminated by signal ${r.signal}`;
+      } else {
+        summary = `agy exited abnormally (signal: none, error: ${r.error?.code ?? 'unknown'})`;
+      }
+      emit({ status: 'failed', summary, log_path: logPath });
+    } else if (sandboxFailure) {
+      // sandbox-exec could not apply the profile or start agy; agy never ran.
+      emit({ status: 'failed', summary: `sandbox-exec could not start agy: ${lastLine(stderr)}`, log_path: logPath });
+    } else if (envelope?.finished_reason === 'print_timeout' || classified?.reason === 'print_timeout') {
+      emit({
+        status: 'timeout', timed_out: true,
+        summary: `agy stopped at its --print-timeout of ${printTimeoutS}s.${partial}`,
+        usage, log_path: logPath
+      });
+    } else if (r.status !== 0 || envelope?.status !== 'SUCCESS') {
+      // An API error (no capacity, an unknown model, an expired login) still prints the
+      // envelope, with the message in `error`; anything else leaves its last word on stderr.
+      const detail = (typeof envelope?.error === 'string' && envelope.error) ||
+        classified?.short_error || lastLine(stderr);
+      emit({
+        status: 'failed',
+        summary: `agy exited ${r.status}${detail ? `: ${detail}` : ''}`,
+        usage, log_path: logPath
+      });
+    } else if (!response.trim()) {
+      // SUCCESS with no answer: agy auto-denied a tool it could not prompt for, and says so on
+      // stderr naming the permission. The workspace is kept, as for claude's refusals.
+      const denied = [...stderr.matchAll(/the "([^"]+)" permission/g)].map((m) => m[1]);
+      emit({
+        status: 'failed',
+        summary: `agy returned no answer${lastLine(stderr) ? `: ${lastLine(stderr)}` : ''}`,
+        permission_denials: denied,
+        usage,
+        findings: [],
+        checked_sound: [],
+        artifacts: artifacts(brief.cwd, logDir),
+        log_path: logPath
+      });
+    } else {
+      emit({
+        ...answerOutcome(response, brief),
+        usage,
+        findings: [],
+        checked_sound: [],
+        artifacts: artifacts(brief.cwd, logDir),
+        log_path: logPath
+      });
+    }
+  }
+} else {
+  process.stderr.write(`unknown subcommand: ${sub}\n`);
+  process.exit(2);
+}

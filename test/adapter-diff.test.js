@@ -21,7 +21,8 @@ const ADAPTERS = [
   { agent: 'claude', binName: 'claude', binEnv: null },
   { agent: 'codex', binName: 'codex', binEnv: 'AGENT_TEAM_CODEX_BIN' },
   { agent: 'grok', binName: 'grok', binEnv: 'AGENT_TEAM_GROK_BIN' },
-  { agent: 'copilot', binName: 'copilot', binEnv: 'AGENT_TEAM_COPILOT_BIN' }
+  { agent: 'copilot', binName: 'copilot', binEnv: 'AGENT_TEAM_COPILOT_BIN' },
+  { agent: 'agy', binName: 'agy', binEnv: 'AGENT_TEAM_AGY_BIN' }
 ];
 
 function initGitFixtureRepo(dir) {
@@ -36,9 +37,9 @@ function initGitFixtureRepo(dir) {
 
 // One stub source serves every vendor adapter: it creates an untracked file in the cwd it was
 // spawned in (every adapter spawns its vendor binary with cwd: brief.cwd), then emits an
-// envelope carrying both claude's `.result` and grok's `.text` (copilot takes the whole line
-// as its plain-text answer), and writes codex's -o/--output-last-message file when that flag
-// is present.
+// envelope carrying claude's `.result`, grok's `.text` and agy's `.status`/`.response` (copilot
+// takes the whole line as its plain-text answer), and writes codex's -o/--output-last-message
+// file when that flag is present.
 function createStub(binName, { commit = false } = {}) {
   const stubDir = mkdtempSync(join(tmpdir(), `agent-team-${binName}-diffstub-`));
   const stubPath = join(stubDir, binName);
@@ -55,7 +56,7 @@ function createStub(binName, { commit = false } = {}) {
     ] : []),
     "const i = process.argv.indexOf('-o');",
     "if (i !== -1 && process.argv[i + 1]) fs.writeFileSync(process.argv[i + 1], 'ok');",
-    "process.stdout.write(JSON.stringify({ result: 'ok', text: 'ok' }) + '\\n');",
+    "process.stdout.write(JSON.stringify({ result: 'ok', text: 'ok', status: 'SUCCESS', response: 'ok' }) + '\\n');",
     ''
   ].join('\n'));
   chmodSync(stubPath, 0o755);

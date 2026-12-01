@@ -111,6 +111,12 @@ test('the copilot dialect exists and maps Read onto view', () => {
   assert.match(loadDialect('copilot'), /`Read` \| `view`/);
 });
 
+test('the agy dialect maps the shell to run_command and forbids waiting for plan approval', () => {
+  const text = loadDialect('agy');
+  assert.match(text, /`Bash` \| `run_command`/);
+  assert.match(text, /implementation plan/);
+});
+
 test('an unknown dialect is null rather than an error', () => {
   assert.equal(loadDialect('nonesuch'), null);
 });
