@@ -584,6 +584,7 @@ test('a dropped symlink whose name matches no deny_paths entry gets no correlate
 test('a delegation is appended to the run log as one tree, with each manager round summed', async () => {
   await withWorkspaceRoot(async () => {
     const usage = (cost, advisor) => ({
+      model: 'claude-opus-5-5', advisor_skipped: false,
       duration_ms: 1000, turns: 3, cost_usd: cost, session_id: `s-${cost}`, advisor_calls: advisor,
       models: { 'claude-opus-5-5': { input_tokens: 10, output_tokens: 2, cost_usd: cost } }
     });
@@ -595,7 +596,7 @@ test('a delegation is appended to the run log as one tree, with each manager rou
         ],
         implementer: { status: 'ok', summary: 'built', usage: usage(1, 2) }
       }
-    });
+    }, { members: { ...TEAM, 'eng-lead': { ...TEAM['eng-lead'], effort: 'high' } } });
     const r = await run(root, script, 'eng-lead');
     assert.equal(r.status, 'ok');
 
@@ -608,6 +609,11 @@ test('a delegation is appended to the run log as one tree, with each manager rou
     assert.equal(tree.usage.turns, 6);
     assert.equal(tree.usage.advisor_calls, 1);
     assert.deepEqual(tree.usage.session_ids, ['s-0.5', 's-0.25']);
+    // summing rounds keeps what does not add up
+    assert.equal(tree.usage.model, 'claude-opus-5-5');
+    assert.equal(tree.usage.advisor_skipped, false);
+    assert.equal(tree.effort, 'high');
+    assert.equal(tree.delegated[0].effort, null);
     assert.equal(tree.delegated.length, 1);
     assert.equal(tree.delegated[0].member, 'implementer');
     assert.equal(tree.delegated[0].usage.advisor_calls, 2);

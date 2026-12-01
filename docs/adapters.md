@@ -25,16 +25,20 @@ A `run` result needs `status`, one of `ok`, `failed`, `timeout` or `delegating`,
 a string `summary`. An optional `usage` object is copied into the run log; only the claude
 adapter sets it, so codex and grok members show `—` in the report. `delegating` also needs `delegations`; see
 [Delegation](how-it-works.md#delegation). Two optional fields feed the
-[issues log](harness-issues.md): `timed_out: true` on a `failed` result says the vendor CLI hit
-the adapter's own timer, and a `harness_issues` array of `{kind, tried, blocked, fix}` reports
-roadblocks in agent-team the adapter saw. Everything else in the object is passed through to
+[issues log](harness-issues.md): `timed_out: true` says the vendor CLI hit the adapter's own
+timer, and dispatch then records the result as `timeout` even if the adapter said `failed`;
+a `harness_issues` array of `{kind, tried, blocked, fix}` reports roadblocks in agent-team
+the adapter saw. Everything else in the object is passed through to
 the caller. The brief's fields are listed in [The brief](how-it-works.md#the-brief).
 
 `tool_dialect` names a file in `references/`: `codex` loads `references/codex-tools.md` and
 puts it at the top of the brief. `claude` means no dialect file.
 
 The adapter runs in its own process group. When the dispatch timeout expires, the whole group
-is sent `SIGKILL` and the result is `status: "timeout"`.
+is sent `SIGKILL` and the result is `status: "timeout"` with the summary `adapter timed out
+after <n>ms`, and nothing the adapter knew. The brief's `timeout_s` is that same timeout, so an
+adapter that wants to say what the CLI was doing must stop it a few seconds sooner and answer
+`timeout` itself, as the claude adapter does.
 
 Dispatch sets these in the adapter's environment, and the vendor CLI inherits them. The
 [`report_issue` tool](harness-issues.md#sending-reports-upstream) reads them to file a report
@@ -68,20 +72,31 @@ delegation and reports `delegating`, `failed` for a malformed one, or `ok`. The 
 | `task` | `-p <task> --output-format json` |
 | `model` | `--model` |
 | `effort` | `--effort` |
-| `advisor` | `--settings '{"advisorModel":"<advisor>"}'` |
+| `advisor` | `--settings '{"advisorModel":"<advisor>"}' --debug=AdvisorTool --debug-file <log dir>/advisor.log` |
 | `source_root` | `REFLECT_ROOT` in claude's environment; see [Lessons for Claude members](how-it-works.md#lessons-for-claude-members) |
 | `read_only` | `--permission-mode dontAsk --disallowedTools Edit Write NotebookEdit`. Bash commands that would prompt are refused; read-only ones run. |
 | otherwise | `--permission-mode <permission_mode>`, default `auto` |
 | `allowed_tools` | `--allowedTools <rule>...`, added to either mode above |
 
 Every member also gets `--allowedTools` for agent-team's own `report_issue` tool, so neither
-mode refuses it.
+mode refuses it, and `--session-id <uuid>`, so the session transcript can be found after a
+timeout.
 
 Binary: `claude` from `PATH`. There is no override variable.
 
 `summary` is the `result` field of claude's JSON output. `permission_denials` lists the tools
 claude refused, apart from `report_issue`; on a non-read-only member, any refusal turns the run
 into `failed` so its workspace is kept.
+
+When claude exits non-zero, `summary` is `claude exited <code>`, then the envelope's API error
+status and `result` when it printed one (an unknown model, an expired login), or else the last
+line of its stderr.
+
+The adapter stops claude `min(5s, timeout_s / 4)` before `timeout_s`, which leaves it time to
+answer before dispatch's timer fires. It answers `status: "timeout"`, `timed_out: true`, and a
+`summary` read from the session transcript: how many model responses the session got, when it
+last wrote to the transcript, and which tool calls had no result yet, such as `stopped while
+running Bash`.
 
 `usage` is read from the same JSON output and feeds the [run log](how-it-works.md#the-run-log):
 
@@ -91,11 +106,14 @@ into `failed` so its workspace is kept.
 | `models` | `modelUsage`, one entry per model with `input_tokens` (cache reads and writes included), `output_tokens` and `cost_usd`. An advisor's model appears here with its own cost. |
 | `model` | The member's own model, from the session transcript's assistant lines. |
 | `advisor_calls` | `server_tool_use` blocks named `advisor` in the session transcript. |
+| `advisor_skipped` | Only when the brief has `advisor`. Claude Code can drop the advisor, for one weaker than the member's model for example, and logs `[AdvisorTool] Skipping advisor - <reason>` to the debug file. The reason, `false` when it logged `Server-side tool enabled`, or `null` when the log says neither. |
 
 The transcript is `<session_id>.jsonl` under `$CLAUDE_CONFIG_DIR/projects` (default
 `~/.claude/projects`). The envelope's `usage.iterations` lists only the run's last API call, so
 it misses an advisor called mid-run. When the transcript cannot be found, `model` and
-`advisor_calls` are `null`, not `0`. On a timeout or a non-JSON envelope, `usage` is `null`.
+`advisor_calls` are `null`, not `0`. On a timeout, `usage` holds what the transcript gave
+(`model`, `turns` as model responses, `advisor_calls`), the session id, and the time the adapter
+waited; `cost_usd` is `null` and `models` is empty. With a non-JSON envelope, `usage` is `null`.
 
 `AGENT_TEAM_CLAUDE_DIFF_MAX_BUFFER` raises the byte limit for capturing the diff. An invalid
 value is ignored with a warning and sets `artifacts.diff_max_buffer_invalid_override`.

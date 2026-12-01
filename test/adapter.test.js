@@ -27,6 +27,19 @@ test('a timeout kills the adapter and reports status timeout', async () => {
   assert.match(res.summary, /300/);
 });
 
+test('a failed result with timed_out set is reported as a timeout, keeping its summary', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'at-ad-'));
+  const script = join(dir, 's.json');
+  writeFileSync(script, JSON.stringify({ status: 'failed', timed_out: true, summary: 'codex timed out after 895000ms' }));
+  const res = await runAdapter(p('adapters/mock'), 'run', {
+    brief: { role: 'reviewer', task: 't', cwd: dir },
+    env: { AGENT_TEAM_MOCK_SCRIPT: script }
+  });
+  assert.equal(res.status, 'timeout');
+  assert.equal(res.timed_out, true);
+  assert.equal(res.summary, 'codex timed out after 895000ms');
+});
+
 test('non-JSON on stdout becomes a failure, not a crash', async () => {
   const res = await runAdapter(p('test/fixtures/garbage'), 'run', { brief: { task: 't' } });
   assert.equal(res.status, 'failed');
