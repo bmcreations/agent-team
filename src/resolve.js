@@ -1,4 +1,8 @@
 import { directReports } from './org.js';
+import { CLOUD_AGENT, SESSION_AGENT } from './config.js';
+
+// claude's own adapters, which take the same model names and effort levels.
+const CLAUDE_AGENTS = new Set(['claude', CLOUD_AGENT, SESSION_AGENT]);
 
 export function resolveMember(config, name, { probe, assignments = {} } = {}) {
   if (!Object.prototype.hasOwnProperty.call(config.members, name)) {
@@ -13,6 +17,8 @@ export function resolveMember(config, name, { probe, assignments = {} } = {}) {
   }
 
   let agent = member.agent;
+  let model = member.model ?? null;
+  let effort = member.effort ?? null;
   let warning = null;
 
   if (!probe(agent)) {
@@ -23,7 +29,16 @@ export function resolveMember(config, name, { probe, assignments = {} } = {}) {
         `(on_unavailable: ${fallback ?? 'unset'})`
       );
     }
-    warning = `agent "${agent}" unavailable; fell back to "${fallback}"`;
+    // The member's model and effort name the unavailable agent's models and levels: claude
+    // run with a codex model fails as an unknown model. Another vendor's fallback agent gets
+    // the member's "fallback" block instead, or its own defaults. Between claude's adapters
+    // the member's values still apply, unless "fallback" sets them. advisor stays, since only
+    // claude reads it.
+    const sameModels = CLAUDE_AGENTS.has(agent) && CLAUDE_AGENTS.has(fallback);
+    model = member.fallback?.model ?? (sameModels ? model : null);
+    effort = member.fallback?.effort ?? (sameModels ? effort : null);
+    warning = `agent "${agent}" unavailable; fell back to "${fallback}" ` +
+      (model ? `with model "${model}"` : 'with its default model');
     agent = fallback;
   }
 
@@ -42,8 +57,8 @@ export function resolveMember(config, name, { probe, assignments = {} } = {}) {
     member: name,
     title: member.title ?? name,
     agent,
-    model: member.model ?? null,
-    effort: member.effort ?? null,
+    model,
+    effort,
     advisor: member.advisor ?? null,
     permission_mode: member.permission_mode ?? null,
     allowed_tools: member.allowed_tools ?? [],

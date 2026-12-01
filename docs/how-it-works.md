@@ -19,9 +19,12 @@ not that it is logged in. The codex probe also fails when codex has no login it 
 [codex](adapters.md#codex)), but passes when it can't tell. The first real run is what proves
 credentials.
 
-If the probe fails, the member runs on `defaults.on_unavailable` instead, and the result carries
-a `warning` like `agent "codex" unavailable; fell back to "claude"`. If the fallback also fails
-its probe, the dispatch is refused.
+If the probe fails, the member runs on `defaults.on_unavailable` instead. If that is another
+vendor's agent, the member's `model` and `effort` are dropped, since they name the first vendor's
+models and levels, and it runs on its [`fallback`](configuration.md#fallback) values or the
+fallback agent's defaults. The result
+carries a `warning` like `agent "codex" unavailable; fell back to "claude" with model "sonnet"`.
+If the fallback also fails its probe, the dispatch is refused.
 
 `distinct_from` is checked after fallback. See
 [Configuration](configuration.md#distinct_from).
@@ -221,7 +224,7 @@ Config errors and dispatcher refusals come back in the same shape,
 | `unmatchedDenyPaths` | dispatcher | `deny_paths` entries that won no file. See [Configuration](configuration.md#deny_paths). |
 | `droppedSymlinks` | dispatcher | Tracked symlinks removed from the workspace. If the task needed one, this is why it failed. |
 | `depth` | dispatcher | `0` for the member you dispatched. |
-| `model`, `advisor` | dispatcher | The member's configured `model` and `advisor`, or `null`. |
+| `model`, `advisor` | dispatcher | The member's configured `model` and `advisor`, or `null`. After a fallback, the model the fallback agent ran with. See [`fallback`](configuration.md#fallback). |
 | `usage` | claude adapter | Duration, turns, cost, per-model tokens and advisor calls. A manager's rounds are summed. See [claude](adapters.md#claude). |
 | `elapsed_ms` | dispatcher | Wall time for the member, including the reports it waited on. |
 | `delegated` | dispatcher | Full results of every report that ran, in order. |
