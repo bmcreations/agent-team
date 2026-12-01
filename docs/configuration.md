@@ -32,6 +32,39 @@ Having both is an error, so move the file with `git mv .claude/agent-team.json .
 }
 ```
 
+## Changing members after init
+
+`/agent-team-init` stops if a config exists. Run `/agent-team-update` instead: it shows which
+vendor CLIs start and which members won't run as configured, then applies the changes you agree
+to. It runs these commands, which also work from a shell:
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/bin/agent-team.js" vendors [--json]
+node "${CLAUDE_PLUGIN_ROOT}/bin/agent-team.js" member add security --agent codex --reports-to orchestrator \
+  --isolation read-only --deliverable review --charter "Review each diff for security issues."
+node "${CLAUDE_PLUGIN_ROOT}/bin/agent-team.js" member set reviewer --agent grok --unset model
+node "${CLAUDE_PLUGIN_ROOT}/bin/agent-team.js" member remove security
+```
+
+`vendors` runs the `probe` of every adapter in `adapters/` except `mock`. "binary found" means
+the CLI starts, not that it is logged in. `claude-cloud` and `claude-session` are probed only
+when a member uses them. For each member whose agent fails its probe, `vendors` prints what
+dispatch will do: run it on `defaults.on_unavailable`, or refuse it. It also lists members that
+end up on the same agent as a member in their [`distinct_from`](#distinct_from), and so are
+refused in a dispatch where that member ran first.
+
+`member` edits one entry under `members`. Field flags are the member keys with `-` for `_`
+(`--reports-to`, `--output-path`). `--allowed-tools` and `--distinct-from` take one entry per
+flag, and `set` replaces the whole list. `set --unset <field>` deletes a field. `remove` refuses
+while another member reports to that member or names it in `distinct_from`.
+
+Each write validates the whole result the way dispatch loads it, including keys from extensions
+loaded through `AGENT_TEAM_EXTENSIONS`. If validation fails, the command prints the error, exits 1
+and leaves the file byte-for-byte unchanged. A write goes to the file dispatch reads, including
+the pre-0.7 path, and rewrites it as 2-space JSON. No command edits `deny_paths`, `defaults` or
+`cloud_allow_denied`, or the `team`, `ref` and `member` keys of a member that points at
+[another team](#other-teams).
+
 ## `members`
 
 Required. An object keyed by member name. A name must start with a letter or digit, contain

@@ -10,6 +10,10 @@ import { allRuns, renderReport } from '../src/report.js';
 import { readIssues, renderIssues, recordIssues, harnessIssue } from '../src/issues.js';
 import { askSession, listChannels, pickSession, START_COMMAND } from '../src/channel.js';
 import { showNoticeOnce, renderFeedbackStatus, feedbackStatus } from '../src/feedback.js';
+import { vendorsReport, renderVendors } from '../src/vendors.js';
+import {
+  MEMBER_OPTIONS, fieldsFromValues, unsetFields, addMember, setMember, removeMember
+} from '../src/members.js';
 import {
   loadExtensions, mergeOptions, extensionUsage, findCommand, routeDelegation, extensionRuns
 } from '../src/extensions.js';
@@ -47,7 +51,8 @@ const { values, positionals, tokens } = parseArgs({
     session: { type: 'string' },
     all: { type: 'boolean', default: false },
     json: { type: 'boolean', default: false },
-    kind: { type: 'string' }
+    kind: { type: 'string' },
+    ...MEMBER_OPTIONS
   }, extensions)
 });
 
@@ -60,11 +65,26 @@ const USAGE =
   '       agent-team channel enable|disable [--project <dir>]\n' +
   '       agent-team channel list [--json]\n' +
   '       agent-team channel ask --task <text> [--session <id>] [--project <dir>] [--timeout <sec>]\n' +
+  '       agent-team vendors [--project <dir>] [--json]\n' +
+  '       agent-team member add <name> --agent <agent> [<field flags>] [--project <dir>]\n' +
+  '       agent-team member set <name> [<field flags>] [--unset <field>]... [--project <dir>]\n' +
+  '       agent-team member remove <name> [--project <dir>]\n' +
+  '         field flags: --agent --model --effort --advisor --reports-to --charter --isolation\n' +
+  '                      --deliverable --title --persona --skill --output-path --permission-mode\n' +
+  '                      --session-id, and --allowed-tools / --distinct-from once per entry\n' +
   extensionUsage(extensions);
 
 if (values.help) {
   process.stdout.write(USAGE);
   process.exit(0);
+}
+
+// The member field flags only mean something to `member add|set`. Anywhere else they would be
+// silently ignored (--member w --task t --model x would run w on its configured model).
+const memberFlags = [...new Set(tokens.filter((t) => t.kind === 'option' && Object.hasOwn(MEMBER_OPTIONS, t.name)).map((t) => `--${t.name}`))];
+if (memberFlags.length > 0 && !(positionals[0] === 'member' && (positionals[1] === 'add' || positionals[1] === 'set'))) {
+  process.stderr.write(`agent-team: ${memberFlags.join(', ')} only ${memberFlags.length === 1 ? 'applies' : 'apply'} to \`member add\` and \`member set\`\n` + USAGE);
+  process.exit(2);
 }
 
 if (positionals[0] === 'org') {
@@ -165,6 +185,39 @@ if (positionals[0] === 'channel') {
   }
   process.stderr.write(USAGE);
   process.exit(2);
+}
+
+// Which adapters' CLIs start here, and which members will not run on the agent they name
+// (src/vendors.js). A config error still prints the adapters, then exits 1.
+if (positionals[0] === 'vendors') {
+  try {
+    const report = await vendorsReport({ projectRoot: values.project, adapterDir: join(ROOT, 'adapters') });
+    process.stdout.write((values.json ? JSON.stringify(report, null, 2) : renderVendors(report)) + '\n');
+    process.exit(report.error ? 1 : 0);
+  } catch (err) {
+    fail(err);
+  }
+}
+
+// Edits one member of the project's config (src/members.js). Each write is validated as dispatch
+// would load it, extension keys included, and nothing is written if that fails.
+if (positionals[0] === 'member') {
+  const [, action, name, ...extra] = positionals;
+  if (!['add', 'set', 'remove'].includes(action) || !name || extra.length > 0 ||
+      (action !== 'set' && values.unset !== undefined)) {
+    process.stderr.write(USAGE);
+    process.exit(2);
+  }
+  try {
+    const fields = fieldsFromValues(values);
+    const result = action === 'add' ? addMember(values.project, name, fields)
+      : action === 'set' ? setMember(values.project, name, fields, unsetFields(values.unset))
+        : removeMember(values.project, name);
+    process.stdout.write(result.message + '\n');
+    process.exit(0);
+  } catch (err) {
+    fail(err);
+  }
 }
 
 // A verb an extension added. The core's own verbs above win: an extension cannot replace
