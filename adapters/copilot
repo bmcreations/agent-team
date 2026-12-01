@@ -14,6 +14,7 @@ import { gitDiff as readDiff } from '../src/diffbase.js';
 //   [prog]  https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-programmatic-reference
 //   [tools] https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/allowing-tools
 //   [sbx]   https://docs.github.com/en/copilot/how-tos/cloud-and-local-sandboxes/using-local-sandboxing
+//   [sbxc]  https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/understanding-local-sandboxing
 //
 // Where the docs are silent this file says so at the point it matters, rather than guessing.
 
@@ -35,6 +36,32 @@ const READ_ONLY_TOOLS = 'view,glob,grep,rg';
 // when `--allow-all` is set or a matching approval has been saved in permissions-config.json."
 const READ_ONLY_DENY = 'write,shell,url,memory';
 
+// [cmd] "Environment variables" table: the variables that widen what a run may do. copilot
+// inherits the adapter's environment, so a user's shell profile could set any of these for
+// every member. Each is removed on both branches, so the flags `run` passes are the whole grant:
+//   COPILOT_ALLOW_ALL        "equivalent to `--allow-all`", and set to exactly `true` it also
+//                            trusts the working directory, "loading that directory's skills,
+//                            plugins, MCP servers, and hooks (including hooks that run shell
+//                            commands)". Without it, [prog] `--trust-folder` is what loads them
+//                            in a `-p` run, and `run` never passes that.
+//   COPILOT_ASSISTED_APPROVAL turns on a safety review that can approve requests; as
+//                            `--assisted-approval` it "takes precedence over --allow-all-tools".
+//   GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS  loads project extensions in a `-p` run, "Disabled by
+//                            default to prevent running repository-controlled extension code".
+//   GITHUB_COPILOT_PROMPT_MODE_REPO_HOOKS  loads repository hooks in a `-p` run.
+//   GITHUB_COPILOT_PROMPT_MODE_WORKSPACE_MCP  loads workspace MCP sources in a `-p` run,
+//                            "Disabled by default to prevent starting repository-controlled MCP
+//                            servers".
+// A repository's hooks, extensions and MCP servers are code the member's repo controls, and a
+// read-only member's deny rules are not documented to cover them.
+const STRIPPED_ENV = [
+  'COPILOT_ALLOW_ALL',
+  'COPILOT_ASSISTED_APPROVAL',
+  'GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS',
+  'GITHUB_COPILOT_PROMPT_MODE_REPO_HOOKS',
+  'GITHUB_COPILOT_PROMPT_MODE_WORKSPACE_MCP'
+];
+
 const sub = process.argv[2];
 
 function lastLine(text) {
@@ -44,8 +71,12 @@ function lastLine(text) {
 
 if (sub === 'probe') {
   // [cmd] `-v, --version`: "Show version information." The output's shape is not documented,
-  // so only the exit code is read. AWS also ships a CLI named `copilot` with a `--version`;
-  // a probe that passes on that binary would fail at `run`, not here.
+  // so only the exit code is read. AWS's Copilot CLI (for ECS) also installs as `copilot` and
+  // answers `--version` with "copilot version: v1.x"
+  // (https://docs.aws.amazon.com/AmazonECS/latest/developerguide/copilot-install.html,
+  // https://learn.arm.com/install-guides/aws-copilot). A probe that passes on that binary
+  // would fail at `run`, not here. GitHub's output shape is not documented, so it is not
+  // matched against AWS's.
   const r = spawnSync(BIN, ['--version'], { stdio: 'pipe' });
   if (r.status !== 0) {
     const why = r.error?.code === 'ENOENT' ? 'not on PATH' : `--version exited ${r.status ?? r.signal}`;
@@ -113,7 +144,9 @@ if (sub === 'probe') {
 
     if (brief.read_only) {
       // Copilot has no read-only sandbox: `--sandbox` grants the working directory read/write
-      // ([sbx], "Include working directory" is on by default) and covers shell commands only.
+      // ([sbx], "Include working directory" is on by default). [sbxc]: shell commands, built-in
+      // searches and local MCP servers run inside the OS sandbox; the built-in file tools check
+      // the same policy in software only; remote MCP servers are not constrained by it.
       // So read-only is enforced by copilot's own permission layer, three ways at once:
       //
       //   1. `--available-tools` leaves the model only view, glob and grep. [tools]: "If a tool
@@ -128,7 +161,10 @@ if (sub === 'probe') {
       // Shell is denied outright, so a read-only copilot member cannot run tests or `git log`.
       // This is an application-level rule inside copilot, not a kernel sandbox like grok's.
       // Whether `--available-tools` also hides tools from MCP servers the user configured is
-      // not documented; (3) is what covers them if it does not.
+      // not documented; (3) is what covers them if it does not. (3) also depends on STRIPPED_ENV:
+      // an inherited COPILOT_ALLOW_ALL would be a blanket grant. No flag turns off every
+      // user-configured MCP server ([cmd] has only `--disable-mcp-server=NAME`), so (3) is
+      // the only layer over them.
       args.push(
         `--available-tools=${READ_ONLY_TOOLS}`,
         '--allow-tool=read',
@@ -158,7 +194,9 @@ if (sub === 'probe') {
     // answer with a timeout of our own instead of the dispatcher's bare one.
     const budgetMs = (brief.timeout_s ?? 900) * 1000;
     const timeoutMs = budgetMs - Math.min(5000, Math.floor(budgetMs / 4));
-    const r = spawnSync(BIN, args, { cwd: brief.cwd, stdio: 'pipe', timeout: timeoutMs });
+    const env = { ...process.env };
+    for (const name of STRIPPED_ENV) delete env[name];
+    const r = spawnSync(BIN, args, { cwd: brief.cwd, stdio: 'pipe', timeout: timeoutMs, env });
 
     const stdout = (r.stdout ?? '').toString();
     const stderr = (r.stderr ?? '').toString();

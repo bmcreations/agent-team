@@ -105,6 +105,48 @@ test('adapters/copilot: a workspace run may write, and its answer is the -s stdo
   assert.ok(existsSync(r.log_path));
 });
 
+// The docs say COPILOT_ALLOW_ALL is `--allow-all` (and, set to `true`, loads the workspace's
+// hooks), COPILOT_ASSISTED_APPROVAL can approve requests, and the third loads repository
+// extensions. A user's shell could set any of them, so the adapter must not pass them on.
+for (const isolation of ['read-only', 'workspace']) {
+  test(`adapters/copilot: a ${isolation} run does not pass on environment variables that widen copilot's permissions`, () => {
+    const stubDir = mkdtempSync(join(tmpdir(), 'at-copilot-envstub-'));
+    const stub = join(stubDir, 'copilot');
+    const names = [
+      'COPILOT_ALLOW_ALL', 'COPILOT_ASSISTED_APPROVAL', 'GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS',
+      'GITHUB_COPILOT_PROMPT_MODE_REPO_HOOKS', 'GITHUB_COPILOT_PROMPT_MODE_WORKSPACE_MCP',
+      'AGENT_TEAM_MEMBER'
+    ];
+    writeFileSync(stub, [
+      '#!/usr/bin/env node',
+      `const names = ${JSON.stringify(names)};`,
+      'process.stdout.write(JSON.stringify(Object.fromEntries(names.map((n) => [n, process.env[n] ?? null]))));',
+      ''
+    ].join('\n'));
+    chmodSync(stub, 0o755);
+
+    const r = run(brief({ isolation, cwd: gitRepo('at-copilot-env-') }), {
+      AGENT_TEAM_COPILOT_BIN: stub,
+      COPILOT_ALLOW_ALL: 'true',
+      COPILOT_ASSISTED_APPROVAL: 'true',
+      GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS: 'true',
+      GITHUB_COPILOT_PROMPT_MODE_REPO_HOOKS: 'true',
+      GITHUB_COPILOT_PROMPT_MODE_WORKSPACE_MCP: 'true',
+      AGENT_TEAM_MEMBER: 'implementer'
+    });
+    assert.equal(r.status, 'ok', JSON.stringify(r));
+    assert.deepEqual(JSON.parse(r.summary), {
+      COPILOT_ALLOW_ALL: null,
+      COPILOT_ASSISTED_APPROVAL: null,
+      GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS: null,
+      GITHUB_COPILOT_PROMPT_MODE_REPO_HOOKS: null,
+      GITHUB_COPILOT_PROMPT_MODE_WORKSPACE_MCP: null,
+      // report_issue reads AGENT_TEAM_* from copilot's environment, so those still pass.
+      AGENT_TEAM_MEMBER: 'implementer'
+    });
+  });
+}
+
 test('adapters/copilot: exit 0 with nothing on stdout is a failure, not an empty answer', () => {
   // The docs say an empty final response exits non-zero; this guards the case where they
   // are wrong or the answer went somewhere the adapter does not read.

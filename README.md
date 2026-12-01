@@ -128,7 +128,9 @@ Copilot has no read-only sandbox, so `isolation: read-only` rests on copilot's o
 rules: the member sees only the read and search tools, and the write, shell, URL and memory
 permission kinds are denied, which GitHub's docs say beats every allow rule and saved approval.
 That is enforced inside copilot, not by the kernel as grok's sandbox is, and it leaves read-only
-copilot members without a shell, so they cannot run tests or `git log`. How copilot handles
+copilot members without a shell, so they cannot run tests or `git log`. The adapter also
+removes the environment variables that would widen those rules, such as `COPILOT_ALLOW_ALL`,
+before it starts copilot. How copilot handles
 SIGTERM, a missing sign-in, or an error in a `-p` run is not documented;
 [Adapters](docs/adapters.md#copilot) lists what the adapter assumes in each case.
 

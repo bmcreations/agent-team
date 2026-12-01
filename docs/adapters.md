@@ -171,9 +171,11 @@ fake that models only what those pages state.
 
 Binary: `AGENT_TEAM_COPILOT_BIN`, else `copilot` from `PATH`.
 
-Copilot has no read-only sandbox. `--sandbox` gives the working directory read and write access
-and covers shell commands only. So copilot's own permission rules back `read_only`, in three
-layers:
+Copilot has no read-only sandbox. `--sandbox` gives the working directory read and write access.
+Shell commands, built-in searches and local MCP servers run inside the OS sandbox; the built-in
+file tools check the same policy in software, and remote MCP servers are outside it
+([understanding local sandboxing][copilot-sbxc]). So copilot's own permission rules back
+`read_only`, in three layers:
 
 - `--available-tools` leaves the model only the read and search tools. A tool outside that set
   cannot be used even if a rule allows it.
@@ -186,13 +188,23 @@ That is a rule inside copilot, not a kernel sandbox like grok's. It also takes t
 from read-only members, so they cannot run tests or `git log`. `isolation: none` reaches the
 adapter as `read_only` too and gets the same flags.
 
+The third layer holds only if nothing else grants approval, so on both branches the adapter
+removes five environment variables before it starts copilot. `COPILOT_ALLOW_ALL` is the same
+grant as `--allow-all`, and set to `true` it also loads the working directory's hooks, plugins
+and MCP servers. `COPILOT_ASSISTED_APPROVAL` turns on a safety review that can approve requests
+and outranks `--allow-all-tools`. `GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS`, `_REPO_HOOKS` and
+`_WORKSPACE_MCP` load the repository's extensions, hooks and MCP servers in a `-p` run. Without
+this, one line in a shell profile would widen every copilot member.
+
 A workspace member gets `--allow-all-tools`, not `--allow-all`, which would also turn off
 copilot's path and URL checks. `url` is denied on both branches for the reason grok runs without
 web search. `--disable-builtin-mcps` turns off the GitHub MCP server copilot starts whenever it
 is signed in; that server's default tools include writing labels on the GitHub repository.
 `--disable-builtin-mcps` leaves `computer-use` running, so it is turned off by name. It is off by
 default, but `/computer on` saves the preference, and with it on a workspace member could drive
-desktop applications outside its workspace.
+desktop applications outside its workspace. A managed policy that sets
+`permissions.disableBypassPermissionsMode` to `disable` suppresses `--allow-all-tools`, so under
+it a workspace member's writes and shell commands are denied.
 
 `summary` is copilot's stdout under `-s`, which the docs describe as the agent's response alone.
 Exit `0` with nothing on stdout is reported as `failed`. `--output-format=json` is not used
@@ -213,7 +225,8 @@ The docs do not say, and the adapter assumes:
 - That `-s` also leaves out the `--resume` hint and that markdown is not rendered when stdout is
   not a terminal.
 - Whether `--available-tools` hides tools from MCP servers the user configured. If it does not,
-  those calls still need approval, which a `-p` run denies.
+  those calls still need approval, which a `-p` run denies. No flag turns off every
+  user-configured server; `--disable-mcp-server` takes one name.
 - What `--sandbox` does when the OS sandbox cannot start, and whether `--allow-all-tools`
   approves the retry outside the sandbox that the sandboxing page says is on by default.
 
@@ -222,12 +235,15 @@ command; a brief starts with agent-team's own sections, so it never does. `@path
 attaches that file, so a task that mentions `@scope/package` may attach a file by that name.
 
 `probe` checks only that `copilot --version` exits `0`. AWS's Copilot CLI is also installed as
-`copilot`; with that one on `PATH`, `probe` would pass and `run` would fail.
+`copilot` and answers `--version` ([AWS install guide][aws-copilot]); with that one on `PATH`,
+`probe` would pass and `run` would fail.
 
 [copilot-cmd]: https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference
 [copilot-prog]: https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-programmatic-reference
 [copilot-tools]: https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/allowing-tools
 [copilot-sbx]: https://docs.github.com/en/copilot/how-tos/cloud-and-local-sandboxes/using-local-sandboxing
+[copilot-sbxc]: https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/understanding-local-sandboxing
+[aws-copilot]: https://docs.aws.amazon.com/AmazonECS/latest/developerguide/copilot-install.html
 
 ### mock
 
