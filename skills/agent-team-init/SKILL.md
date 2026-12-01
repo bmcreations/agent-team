@@ -122,8 +122,8 @@ the orchestrator delegated to it.
 get that CLI's default. A model alias such as `sonnet` follows the CLI's own resolution and can
 change when the CLI updates; a full model ID pins it. The starter runs the orchestrator and the
 reviewer on `claude-opus-5-5`, since the team's decision and its last check rest on them, and the
-explorer, researcher and worker on `sonnet`. The explorer was on `claude-haiku-5-5` until all 3 of
-its runs in one project's log hit the 900-second timeout. `effort` levels are the vendor's, not this
+explorer, researcher and worker on `sonnet`. The explorer was on `claude-haiku-5-5` until 3 of its
+10 runs in one project's log hit the 900-second timeout. `effort` levels are the vendor's, not this
 config's:
 
 | agent  | flag                                | levels                                                  |
