@@ -24,10 +24,11 @@ on an unknown subcommand.
 A `run` result needs `status`, one of `ok`, `failed`, `timeout` or `delegating`, and on `ok`,
 a string `summary`. An optional `usage` object is copied into the run log; the claude and agy
 adapters set it, so codex, grok and copilot members show `—` in the report. `delegating` also needs `delegations`; see
-[Delegation](how-it-works.md#delegation). Two optional fields feed the
+[Delegation](how-it-works.md#delegation). Three optional fields feed the
 [issues log](harness-issues.md): `timed_out: true` says the vendor CLI hit the adapter's own
 timer, and dispatch then records the result as `timeout` even if the adapter said `failed`;
-a `harness_issues` array of `{kind, tried, blocked, fix}` reports roadblocks in agent-team
+`usage_limit: {message, retry_at}` says the vendor's usage limit is spent, with `retry_at` the
+vendor's own words for when to try again, or `null`; a `harness_issues` array of `{kind, tried, blocked, fix}` reports roadblocks in agent-team
 the adapter saw. Everything else in the object is passed through to
 the caller. The brief's fields are listed in [The brief](how-it-works.md#the-brief).
 
@@ -144,6 +145,10 @@ outcome passes, including no answer within 10 seconds. With `CODEX_API_KEY` or `
 set, the login check is skipped.
 
 `summary` is codex's last message, written with `-o` to `last-message.txt` beside the log.
+When codex exits non-zero it writes nothing to stderr, and `summary` is `codex exited <n>:`
+followed by the message of the last `turn.failed` event, else the last `error` event. A message
+about a usage limit or spent credits also sets `usage_limit`, with `retry_at` the text after
+"try again at" (`5:20 PM`, with no date or time zone).
 For the post-answer advisor call, the adapter supplies the last 16,000 characters of JSONL stdout.
 `permission_mode` and `source_root` are ignored.
 
