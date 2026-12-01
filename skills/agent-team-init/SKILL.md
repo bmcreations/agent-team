@@ -30,12 +30,14 @@ for a in claude codex grok; do "${CLAUDE_PLUGIN_ROOT}/adapters/$a" probe >/dev/n
   && echo "$a: binary found" || echo "$a: unavailable"; done
 ```
 
-This checks only that the adapter's binary exists and starts cleanly — via `PATH`, or for codex
-and grok the `AGENT_TEAM_CODEX_BIN` / `AGENT_TEAM_GROK_BIN` override. It does not check whether the CLI is authenticated. Report it to
-the user as exactly that: "binary found" means the binary was found, not that a run against it will
-succeed. There is no separate authentication probe to add here — there isn't a general one, and each
-vendor CLI signals a login failure differently — so say plainly that the first real `/delegate` run
-against a member is what actually proves its credentials.
+This checks that the adapter's binary exists and starts cleanly — via `PATH`, or for codex and
+grok the `AGENT_TEAM_CODEX_BIN` / `AGENT_TEAM_GROK_BIN` override. For claude and grok that is all
+it checks. The codex probe also asks codex which account it would run as, and reports codex
+unavailable when it has no login or its stored login can no longer be refreshed. Report it to the
+user as exactly that: "binary found" means the binary was found, not that a run against it will
+succeed. There is no general authentication probe to add here — each vendor CLI signals a login
+failure differently, and the codex check passes when codex gives no clear answer — so say plainly
+that the first real `/delegate` run against a member is what actually proves its credentials.
 
 Assign unavailable agents anyway if the user wants them — `on_unavailable` degrades to Claude with a
 warning — but tell the user which members will not run as configured, and which only passed the

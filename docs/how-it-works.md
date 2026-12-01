@@ -14,8 +14,10 @@ project. One dispatch does the following for the named member:
 ## Resolving the agent
 
 The dispatcher runs `adapters/<agent> probe`. A zero exit within 30 seconds means the agent is
-available. For the vendor adapters, the probe runs `<cli> --version`, so it proves the binary
-starts, not that it is logged in. The first real run is what proves credentials.
+available. The claude and grok probes run `<cli> --version`, so they prove the binary starts,
+not that it is logged in. The codex probe also fails when codex has no login it can use (see
+[codex](adapters.md#codex)), but passes when it can't tell. The first real run is what proves
+credentials.
 
 If the probe fails, the member runs on `defaults.on_unavailable` instead, and the result carries
 a `warning` like `agent "codex" unavailable; fell back to "claude"`. If the fallback also fails
