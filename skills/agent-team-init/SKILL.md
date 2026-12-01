@@ -9,10 +9,13 @@ allowed-tools: [Bash, Read, Write, Glob]
 
 ## Step 1 — refuse to overwrite
 
-If `.agent-team.json` exists, show it and stop. Ask before changing a working config.
+If `.agent-team.json` exists, show it and do not write a new one. Tell the user that
+`/agent-team-update` re-checks which vendor CLIs are installed and adds, removes or moves members
+through validated commands, then stop.
 
 If only `.claude/agent-team.json` exists, the project predates 0.7. Show it, offer
-`git mv .claude/agent-team.json .agent-team.json`, and stop.
+`git mv .claude/agent-team.json .agent-team.json`, point the user to `/agent-team-update` for
+changes, and stop.
 
 ## Step 2 — find what must never leave the repo
 
@@ -29,12 +32,13 @@ denylist; do not work around that.
 ## Step 3 — probe which agents are actually available
 
 ```bash
-for a in claude codex grok; do "${CLAUDE_PLUGIN_ROOT}/adapters/$a" probe >/dev/null 2>&1 \
-  && echo "$a: binary found" || echo "$a: unavailable"; done
+node "${CLAUDE_PLUGIN_ROOT}/bin/agent-team.js" vendors
 ```
 
-This checks only that the adapter's binary exists and starts cleanly — via `PATH`, or for codex
-and grok the `AGENT_TEAM_CODEX_BIN` / `AGENT_TEAM_GROK_BIN` override. It does not check whether the CLI is authenticated. Report it to
+It runs the `probe` of every adapter the plugin ships, except the test adapter `mock` and the
+two that are not local CLIs (`claude-cloud`, `claude-session`), and prints "binary found" or
+"unavailable" for each. This checks only that the adapter's binary exists and starts
+cleanly — via `PATH`, or for codex and grok the `AGENT_TEAM_CODEX_BIN` / `AGENT_TEAM_GROK_BIN` override. It does not check whether the CLI is authenticated. Report it to
 the user as exactly that: "binary found" means the binary was found, not that a run against it will
 succeed. There is no separate authentication probe to add here — there isn't a general one, and each
 vendor CLI signals a login failure differently — so say plainly that the first real `/delegate` run
