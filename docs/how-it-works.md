@@ -16,8 +16,9 @@ project. One dispatch does the following for the named member:
 The dispatcher runs `adapters/<agent> probe`. A zero exit within 30 seconds means the agent is
 available. The claude and grok probes run `<cli> --version`, so they prove the binary starts,
 not that it is logged in. The codex probe also fails when codex has no login it can use (see
-[codex](adapters.md#codex)), but passes when it can't tell. The first real run is what proves
-credentials.
+[codex](adapters.md#codex)), but passes when it can't tell. The agy probe fails unless `agy
+models` lists a model, which takes a login and a connection but not quota (see
+[agy](adapters.md#agy)). The first real run is what proves credentials.
 
 If the probe fails, the member runs on `defaults.on_unavailable` instead. If that is another
 vendor's agent, the member's `model` and `effort` are dropped, since they name the first vendor's
@@ -216,7 +217,7 @@ Config errors and dispatcher refusals come back in the same shape,
 | `artifacts.diff_truncated`, `diff_full_length` | vendor adapter | Whether the cap was hit, and the untruncated length. |
 | `artifacts.diff_unreadable` | vendor adapter | The diff was too large for git's output buffer to capture at all. |
 | `artifacts.branch` | vendor adapter | The workspace's branch. On an `ok` run the clone holding it has already been deleted. |
-| `permission_denials` | claude adapter | Tools claude refused. On a `workspace` member any entry makes the run `failed`. |
+| `permission_denials` | claude and agy adapters | Tools claude refused, or permissions agy auto-denied in a run that returned no answer. On a `workspace` member any entry makes the run `failed`. |
 | `findings`, `checked_sound` | vendor adapter | Always empty arrays from the shipped adapters. |
 | `log_path` | vendor adapter | The CLI's full output, under a `agent-team-<vendor>-*` directory in the system temp directory. Large; search it rather than reading it whole. |
 | `stderr` | runtime | The adapter's stderr. |
@@ -225,7 +226,7 @@ Config errors and dispatcher refusals come back in the same shape,
 | `droppedSymlinks` | dispatcher | Tracked symlinks removed from the workspace. If the task needed one, this is why it failed. |
 | `depth` | dispatcher | `0` for the member you dispatched. |
 | `model`, `advisor` | dispatcher | The member's configured `model` and `advisor`, or `null`. After a fallback, the model the fallback agent ran with. See [`fallback`](configuration.md#fallback). |
-| `usage` | claude adapter | Duration, turns, cost, per-model tokens and advisor calls. A manager's rounds are summed. See [claude](adapters.md#claude). |
+| `usage` | claude and agy adapters | Duration, turns and per-model tokens; cost and advisor calls from claude, a `tokens` total from agy. A manager's rounds are summed. See [claude](adapters.md#claude) and [agy](adapters.md#agy). |
 | `elapsed_ms` | dispatcher | Wall time for the member, including the reports it waited on. |
 | `delegated` | dispatcher | Full results of every report that ran, in order. |
 | `harness_issues` | dispatcher | Problems with agent-team itself that the run hit, from the members and from dispatch. On the top-level result, the whole tree's; on a report's result, its own. See [Harness issues](harness-issues.md). |

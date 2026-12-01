@@ -22,8 +22,8 @@ stdout. The shipped adapters exit `0` and report failure through `status` instea
 on an unknown subcommand.
 
 A `run` result needs `status`, one of `ok`, `failed`, `timeout` or `delegating`, and on `ok`,
-a string `summary`. An optional `usage` object is copied into the run log; only the claude
-adapter sets it, so codex, grok and copilot members show `—` in the report. `delegating` also needs `delegations`; see
+a string `summary`. An optional `usage` object is copied into the run log; the claude and agy
+adapters set it, so codex, grok and copilot members show `—` in the report. `delegating` also needs `delegations`; see
 [Delegation](how-it-works.md#delegation). Two optional fields feed the
 [issues log](harness-issues.md): `timed_out: true` says the vendor CLI hit the adapter's own
 timer, and dispatch then records the result as `timeout` even if the adapter said `failed`;
@@ -252,6 +252,90 @@ attaches that file, so a task that mentions `@scope/package` may attach a file b
 [copilot-sbxc]: https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/understanding-local-sandboxing
 [aws-copilot]: https://docs.aws.amazon.com/AmazonECS/latest/developerguide/copilot-install.html
 
+### agy
+
+Antigravity's CLI, which runs Google's Gemini models. Observed on agy 1.5.21.
+
+| Brief field | Becomes |
+|---|---|
+| `task` | `-p <task> --output-format json --dangerously-skip-permissions --print-timeout <n>s --log-file <log dir>/agy.log` |
+| `model` | `--model` |
+| `effort` | `--effort` |
+| `read_only` | On macOS, `sandbox-exec` with a profile that refuses writes, plus `--settings` denying `write_file(*)` and `mcp(*)`. Elsewhere, `--settings` denying `write_file(*)`, `command(*)`, `mcp(*)`, `execute_url(*)` and `download_url(*)`. |
+| otherwise | no sandbox and no permission rules |
+
+Binary: `AGENT_TEAM_AGY_BIN`, else `agy` from `PATH`. agy's installer puts it in
+`~/.local/bin`.
+
+`agy models` lists `gemini-4-hydrogen-low`, `-medium`, `-high` and `-xhigh`, so the effort is
+part of the model id. Either set `model` to a listed id and leave `effort` unset, or set
+`model` to `gemini-4-hydrogen` and `effort` to one of the four levels: agy logs `model alias
+"gemini-4-hydrogen" resolved to "gemini-4-hydrogen-high"` for `high`. A suffixed id with a
+different `effort` fails with agy's own `conflicts with --effort` error. Other Gemini ids, such
+as `gemini-4-neon`, are rejected as unknown.
+
+Every member runs with `--dangerously-skip-permissions`. Without it, headless agy auto-denies
+any tool call that would prompt, file reads included, and still exits 0 with `status:
+SUCCESS` and an empty response; the adapter reports that as `failed` with the denied
+permissions in `permission_denials`. `--mode plan` is no read-only mode either: asked to reply
+"ok", it wrote an implementation plan under `~/.gemini` and asked for approval.
+
+So the read-only guard sits outside agy's prompts. agy's permission rules cannot confine writes
+to one directory, because a deny rule beats every allow rule whatever its path, and denying
+`write_file` alone still lets the shell write. On macOS the adapter runs agy under
+`sandbox-exec` with a profile that refuses every write except to `~/.gemini`, the temp
+directories and `/dev`, then refuses the workspace and `source_root` again, since a workspace
+can sit under a temp directory. Each path goes through `realpath` first: Seatbelt matches
+resolved paths, and the temp directory under `/var/folders` is a symlink. agy runs its tools in
+its own process, so the kernel refuses its file tools and its shell alike. In a real run on
+`gemini-4-hydrogen-low`, a `write_file` and an `echo > file` in the workspace both failed with
+`operation not permitted`, while `git log` and reading the README worked. Off macOS there is no
+sandbox, so the rules also remove the shell, MCP servers and URL fetches, which leaves file
+reads and web search.
+
+These are not enforced:
+
+- Reads outside the workspace. A read-only member read a file outside its cwd, with and
+  without agy's `allowNonWorkspaceAccess: false`. `deny_paths` reaches agy only as text in the
+  brief.
+- A workspace member's writes outside its cwd. `--sandbox` let the shell write there, and
+  `allowNonWorkspaceAccess: false` let both the file tools and the shell. codex and grok
+  sandbox their workspace members; agy does not.
+- Writes to the temp directories by a read-only member on macOS, which includes another
+  member's workspace when it sits there.
+- Web search. It stays on for both kinds of member, unlike grok, so a search query can carry
+  text from the repository.
+- agy's own state. Each run leaves its conversation under `~/.gemini/antigravity-cli`.
+
+`probe` runs `--version`, then `agy models`, and fails unless at least one model is listed.
+Signed out, `agy models` exits 1 with `Please sign in to view available models`; offline it
+gives up after about 10 seconds. It spends no model tokens and takes about 1.5 seconds. It
+does not prove quota: a run has failed with HTTP 503 `No capacity available for model` while
+`agy models` listed that model.
+
+The adapter stops agy `min(5s, timeout_s / 4)` before `timeout_s`, as claude's does, and asks
+agy to stop itself with `--print-timeout` up to 10 seconds before that, since agy overran it by
+2 to 5 seconds. At its print timeout agy prints the partial response and exits 3; the adapter
+answers `timeout` and `timed_out: true` with that response in the summary. If the adapter's
+own timer fires instead, agy traps the SIGTERM and exits 1, but nothing it prints then is
+read, so that summary has no partial answer.
+
+`summary` is the envelope's `response`. A run that exits non-zero or reports `status: ERROR`
+is `failed` with `agy exited <code>: <error>`, taken from the envelope's `error` or else the last
+line of stderr. `advisor` and `permission_mode` are ignored, and `source_root` only feeds the
+sandbox profile. `AGENT_TEAM_AGY_READ_ONLY=seatbelt` or `rules` forces one read-only guard, for
+tests.
+
+`usage` is read from the envelope:
+
+| Field | From |
+|---|---|
+| `duration_ms`, `turns`, `session_id` | `duration_seconds`, `num_turns`, `conversation_id` |
+| `tokens` | `usage.total_tokens`, which is input plus output without cache reads |
+| `models` | One entry for `model`, with `input_tokens` (input plus cache reads), `output_tokens`, and `cost_usd: null` |
+| `model` | The id agy resolved, from its log, else the brief's `model` |
+| `cost_usd` | `null`; agy reports tokens, not cost |
+
 ### mock
 
 For tests. `run` reads a JSON script from `AGENT_TEAM_MOCK_SCRIPT` and prints it back with the
@@ -276,7 +360,7 @@ A graceful `failed` passes, so a conformant adapter honours the contract; it has
 necessarily reached a model. To require a successful run against the real CLIs:
 
 ```bash
-AGENT_TEAM_CONFORMANCE=codex,grok,copilot npm test
+AGENT_TEAM_CONFORMANCE=codex,grok,copilot,agy npm test
 ```
 
 `test/copilot-adapter.test.js` also runs the suite against copilot through

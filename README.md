@@ -1,7 +1,7 @@
 # agent-team
 
 Delegate a task to a named team member and let a per-project config decide which agent
-CLI runs it — Codex, Grok, or Claude.
+CLI runs it — Codex, Grok, Antigravity, or Claude.
 
 A member is more than a vendor pick. It carries a charter, a deliverable kind, and a place
 in a reporting tree. A member with reports can answer with delegations instead of a
@@ -25,7 +25,7 @@ is refused rather than defaulted.
   `agent-team-init` and `delegate` skills.
 - Node 22 or later.
 - git, which builds every member's workspace.
-- The CLI for each vendor you route a member to: `claude`, `codex`, `copilot`, or `grok`.
+- The CLI for each vendor you route a member to: `claude`, `codex`, `copilot`, `grok`, or `agy`.
 
 ## Install
 
@@ -137,13 +137,13 @@ the server could not see an opt-out. Reports there still go to the local log.
 
 ## Adapter status
 
-The runtime ships five adapters: claude, codex, grok, copilot, and mock. Two more are opt-in:
+The runtime ships six adapters: claude, codex, grok, copilot, agy, and mock. Two more are opt-in:
 `claude-cloud` runs a member as a Managed Agents session, and the experimental `claude-session`
 hands a task to a Claude Code session already running on this machine
 ([Live session members](docs/configuration.md#live-session-members-experimental)). Each is checked against a
 conformance suite, but the suite accepts a graceful failure as conformant, so passing it
-proves the adapter honours the contract rather than that it works end to end. Codex has been
-exercised against a run that reached the model; grok has not, so its success-response parser
+proves the adapter honours the contract rather than that it works end to end. Codex and agy
+have been exercised against runs that reached the model; grok has not, so its success-response parser
 is still unverified against a real payload. Copilot has never been run at all: every flag in its
 adapter comes from GitHub's documentation, and its tests drive a fake built from those pages, not
 from a captured run.
@@ -165,8 +165,13 @@ before it starts copilot. How copilot handles
 SIGTERM, a missing sign-in, or an error in a `-p` run is not documented;
 [Adapters](docs/adapters.md#copilot) lists what the adapter assumes in each case.
 
-The codex, grok and copilot adapters resolve their CLI from `PATH`, with `AGENT_TEAM_CODEX_BIN`,
-`AGENT_TEAM_GROK_BIN` and `AGENT_TEAM_COPILOT_BIN` as overrides. That override is not decoration — neither Codex nor Grok
+agy, Antigravity's CLI for Google's Gemini models, has no read-only mode that works headless,
+so on macOS a read-only member runs under `sandbox-exec` with writes refused, and elsewhere it
+loses the shell instead. Its reads, and a workspace member's writes, are not confined to the
+workspace. See [agy](docs/adapters.md#agy) for what was tested.
+
+The codex, grok, copilot and agy adapters resolve their CLI from `PATH`, with `AGENT_TEAM_CODEX_BIN`,
+`AGENT_TEAM_GROK_BIN`, `AGENT_TEAM_COPILOT_BIN` and `AGENT_TEAM_AGY_BIN` as overrides. That override is not decoration — neither Codex nor Grok
 necessarily installs onto a login shell's `PATH`, and Codex may expose its binary only from
 inside the app bundle. The claude adapter has no override and always runs `claude` from
 `PATH`.
@@ -178,5 +183,5 @@ npm test
 ```
 
 The suite uses `node --test` and needs git. It runs the vendor adapters against fake
-binaries; set `AGENT_TEAM_CONFORMANCE=codex,copilot,grok` to also require a successful run against
+binaries; set `AGENT_TEAM_CONFORMANCE=codex,copilot,grok,agy` to also require a successful run against
 the real CLIs.

@@ -44,10 +44,12 @@ node "<plugin-root>/bin/agent-team.js" vendors
 It runs the `probe` of every adapter the plugin ships, except the test adapter `mock` and the
 two that are not local CLIs (`claude-cloud`, `claude-session`), and prints "binary found" or
 "unavailable" for each. This checks that the adapter's binary exists and starts cleanly — via
-`PATH`, or for codex and grok the `AGENT_TEAM_CODEX_BIN` / `AGENT_TEAM_GROK_BIN` override. For
+`PATH`, or for codex, grok and agy the `AGENT_TEAM_CODEX_BIN` / `AGENT_TEAM_GROK_BIN` /
+`AGENT_TEAM_AGY_BIN` override. For
 claude and grok that is all it checks. The codex probe also asks codex which account it would run
 as, and reports codex unavailable when it has no login or its stored login can no longer be
-refreshed. Report it to the user as exactly that: "binary found" means the binary was found, not
+refreshed. The agy probe runs `agy models` and reports agy unavailable unless it lists a model,
+which fails when agy is signed out or offline but passes when the account is out of quota. Report it to the user as exactly that: "binary found" means the binary was found, not
 that a run against it will succeed. There is no general authentication probe to add here — each
 vendor CLI signals a login failure differently, and the codex check passes when codex gives no
 clear answer — so say plainly that the first real `/delegate` run against a member is what
@@ -147,11 +149,12 @@ config's:
 | claude | `--effort`                          | low, medium, high, xhigh, max                           |
 | grok   | `--reasoning-effort`                | none, minimal, low, medium, high, xhigh, max, or a per-model menu id |
 | codex  | `-c model_reasoning_effort=<level>` | unverified against a real codex run                     |
+| agy    | `--effort`                          | low, medium, high, xhigh; must match a `gemini-4-hydrogen-<level>` model's suffix |
 
 A model may accept only part of its vendor's range. The loader checks that `effort` is a string,
 not that the level exists, so a bad level fails on the member's first run.
 
-If `on_unavailable` falls a codex or grok member back to claude, its `model` and `effort` are
+If `on_unavailable` falls a codex, grok or agy member back to claude, its `model` and `effort` are
 dropped and claude runs its own defaults. To keep a fallen-back member on a chosen model, give it
 `"fallback": { "model": "sonnet", "effort": "medium" }`; either key can be left out.
 
@@ -163,7 +166,7 @@ it on every member so the team gets an advisor whether or not the user's setting
 the advisor, without failing the run, when it is less capable than the member's model, when the
 account does not have the feature, or on a third-party provider. It also skips it for a model
 missing from the installed CLI's model catalog: Claude Code 2.1.285 skips it for
-`claude-haiku-5-5` and 2.1.294 runs it, so a Haiku member on an older CLI runs without an advisor. A codex or grok member with an
+`claude-haiku-5-5` and 2.1.294 runs it, so a Haiku member on an older CLI runs without an advisor. A codex, grok or agy member with an
 advisor ignores it unless `on_unavailable` falls it back to claude.
 
 `permission_mode` is optional and sets `--permission-mode` for a claude member with
