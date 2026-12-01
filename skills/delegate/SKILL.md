@@ -10,6 +10,12 @@ allowed-tools: [Bash, Read]
 
 Run the task through the project's member configuration rather than picking an agent yourself.
 
+Commands below write the plugin's install directory as `<plugin-root>`: two levels above this
+skill's directory (`skills/delegate/` in the plugin), the directory that holds
+`bin/agent-team.js`. Claude Code fills in this skill's directory here: `${CLAUDE_SKILL_DIR}`.
+Copilot CLI and Codex show the skill's path when they load it. Replace `<plugin-root>` with the
+absolute path before you run a command; it is a placeholder, not a shell variable.
+
 ## Step 1 — check the project is configured
 
 Read `.agent-team.json`. If it is missing, stop and tell the user to run `/agent-team-init`.
@@ -25,7 +31,7 @@ as rejected options and the reasons, so the team does not ask again.
 ## Step 3 — dispatch
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/bin/agent-team.js" --member <member> --task "<task>" [--expect-changes]
+node "<plugin-root>/bin/agent-team.js" --member <member> --task "<task>" [--expect-changes]
 ```
 
 Add `--expect-changes` when the task asks for code to be written or changed (a fix, a feature,
@@ -68,4 +74,4 @@ agent's full session output and will swamp your context.
 - Apply the diff. The user reviews it.
 - Re-run a member that failed a `distinct_from` check by editing the config to get past it. The
   constraint exists so an agent does not review its own work.
-- Name a member that is not in the config. Run `node "${CLAUDE_PLUGIN_ROOT}/bin/agent-team.js" org` to see who exists.
+- Name a member that is not in the config. Run `node "<plugin-root>/bin/agent-team.js" org` to see who exists.

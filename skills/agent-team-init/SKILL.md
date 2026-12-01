@@ -7,6 +7,12 @@ allowed-tools: [Bash, Read, Write, Glob]
 
 # Initialise agent-team for this project
 
+Commands below write the plugin's install directory as `<plugin-root>`: two levels above this
+skill's directory (`skills/agent-team-init/` in the plugin), the directory that holds
+`bin/agent-team.js`. Claude Code fills in this skill's directory here: `${CLAUDE_SKILL_DIR}`.
+Copilot CLI and Codex show the skill's path when they load it. Replace `<plugin-root>` with the
+absolute path before you run a command; it is a placeholder, not a shell variable.
+
 ## Step 1 — refuse to overwrite
 
 If `.agent-team.json` exists, show it and do not write a new one. Tell the user that
@@ -32,7 +38,7 @@ denylist; do not work around that.
 ## Step 3 — probe which agents are actually available
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/bin/agent-team.js" vendors
+node "<plugin-root>/bin/agent-team.js" vendors
 ```
 
 It runs the `probe` of every adapter the plugin ships, except the test adapter `mock` and the
@@ -163,7 +169,7 @@ always run in `dontAsk` without the editing tools. If claude refuses any of a wo
 ## Step 5 — confirm it loads
 
 ```bash
-node -e "import('${CLAUDE_PLUGIN_ROOT}/src/config.js').then(m=>console.log(m.loadConfig(process.cwd())))"
+node -e "import('<plugin-root>/src/config.js').then(m=>console.log(m.loadConfig(process.cwd())))"
 ```
 
 Then add `.claude/workspaces/` to `.gitignore` if it is not already there. Workspaces are created

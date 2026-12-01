@@ -21,22 +21,47 @@ is refused rather than defaulted.
 
 ## Requirements
 
-- Claude Code, to load the plugin and run `/agent-team-init` and `/delegate`.
+- Claude Code, GitHub Copilot CLI, or Codex, to load the plugin and run its
+  `agent-team-init` and `delegate` skills.
 - Node 22 or later.
 - git, which builds every member's workspace.
 - The CLI for each vendor you route a member to: `claude`, `codex`, or `grok`.
 
 ## Install
 
-agent-team is a Claude Code plugin served from its own marketplace in this repository:
+agent-team is a plugin served from its own marketplace in this repository. Add the
+marketplace and install the plugin in the host you use.
+
+Claude Code:
 
 ```
 /plugin marketplace add bmcreations/agent-team
 /plugin install agent-team@agent-team
 ```
 
-The plugin runs from Claude Code's plugin cache, not from a checkout. There is no npm
-package and no `agent-team` command on `PATH`.
+GitHub Copilot CLI:
+
+```
+copilot plugin marketplace add bmcreations/agent-team
+copilot plugin install agent-team@agent-team
+```
+
+Codex:
+
+```
+codex plugin marketplace add bmcreations/agent-team
+codex plugin add agent-team@agent-team
+```
+
+The plugin runs from the host's plugin directory, not from a checkout:
+
+| Host | Plugin directory |
+|---|---|
+| Claude Code | `~/.claude/plugins/cache/agent-team/agent-team/<version>/` |
+| Copilot CLI | `~/.copilot/installed-plugins/agent-team/agent-team/` |
+| Codex | `~/.codex/plugins/cache/agent-team/agent-team/<version>/` |
+
+There is no npm package and no `agent-team` command on `PATH`.
 
 ## Quick start
 
@@ -68,13 +93,15 @@ orchestrator  claude-opus-5-5    ok       15m00s     18  $1.84        2
 total 15m00s  $3.93  advisor calls 4
 ```
 
-`/delegation` prints straight into the transcript without a model turn. `/agent-team:report`
-prints the same table through a skill, for surfaces that do not load plugin hooks modules.
+`/delegation` prints straight into the transcript without a model turn. It is a Claude Code
+hooks module, so Copilot CLI, Codex, and other surfaces that do not load hooks modules
+don't have it. The `report` skill (`/agent-team:report` in Claude Code) prints the same table
+in every host.
 
-To see the reporting tree for a config:
+To see the reporting tree for a config, with the plugin directory from [Install](#install):
 
 ```bash
-node ~/.claude/plugins/cache/agent-team/agent-team/<version>/bin/agent-team.js org
+node <plugin directory>/bin/agent-team.js org
 ```
 
 ## Harness feedback
@@ -88,6 +115,10 @@ Nothing is sent before agent-team has printed a one-time notice. Turn it off wit
 `AGENT_TEAM_FEEDBACK=0` or `"defaults": {"feedback": false}`. The
 [rules](docs/harness-issues.md#sending-reports-upstream) list what is sent and what the
 redactor replaces.
+
+In Copilot CLI and Codex, sending is always off. Those hosts start the feedback server from
+the portable `mcp.json`, which has no way to pass your `AGENT_TEAM_*` variables through, so
+the server could not see an opt-out. Reports there still go to the local log.
 
 ## Documentation
 

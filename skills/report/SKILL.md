@@ -10,8 +10,14 @@ allowed-tools: [Bash]
 
 Run the report for the current project. It also includes runs that an installed extension records. Pass `--all` through if the user asked for totals across runs.
 
+The command below writes the plugin's install directory as `<plugin-root>`: two levels above
+this skill's directory (`skills/report/` in the plugin), the directory that holds
+`bin/agent-team.js`. Claude Code fills in this skill's directory here: `${CLAUDE_SKILL_DIR}`.
+Copilot CLI and Codex show the skill's path when they load it. Replace `<plugin-root>` with the
+absolute path before you run the command; it is a placeholder, not a shell variable.
+
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/bin/agent-team.js" report $ARGUMENTS
+node "<plugin-root>/bin/agent-team.js" report $ARGUMENTS
 ```
 
 Show the output to the user in a code block, unchanged. Then add at most two sentences on anything that stands out: a failed or timed-out member (the `not ok` list under the table gives each one's reason), a member far costlier than the rest, advisor calls at zero for a member that has an advisor set, or a harness issue listed under the table (`agent-team issues` groups them across runs).

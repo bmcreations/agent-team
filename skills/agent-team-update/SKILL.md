@@ -10,11 +10,17 @@ allowed-tools: [Bash, Read]
 Every change goes through `agent-team member`, which validates the whole config the way a
 delegation loads it and leaves the file untouched when that fails. Do not edit the JSON by hand.
 
+Commands below write the plugin's install directory as `<plugin-root>`: two levels above this
+skill's directory (`skills/agent-team-update/` in the plugin), the directory that holds
+`bin/agent-team.js`. Claude Code fills in this skill's directory here: `${CLAUDE_SKILL_DIR}`.
+Copilot CLI and Codex show the skill's path when they load it. Replace `<plugin-root>` with the
+absolute path before you run a command; it is a placeholder, not a shell variable.
+
 ## Step 1 — check the vendors and the members
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/bin/agent-team.js" vendors
-node "${CLAUDE_PLUGIN_ROOT}/bin/agent-team.js" org
+node "<plugin-root>/bin/agent-team.js" vendors
+node "<plugin-root>/bin/agent-team.js" org
 ```
 
 If `vendors` says there is no config, stop and point the user to `/agent-team-init`. If it
@@ -40,10 +46,10 @@ Ask what the user wants to change, then show each command you will run and wait 
 Run nothing that writes until the user agrees.
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/bin/agent-team.js" member set <name> --agent codex --unset model --unset effort
-node "${CLAUDE_PLUGIN_ROOT}/bin/agent-team.js" member add <name> --agent <agent> --reports-to <manager> \
+node "<plugin-root>/bin/agent-team.js" member set <name> --agent codex --unset model --unset effort
+node "<plugin-root>/bin/agent-team.js" member add <name> --agent <agent> --reports-to <manager> \
   --isolation read-only --deliverable review --charter "<what it is for>"
-node "${CLAUDE_PLUGIN_ROOT}/bin/agent-team.js" member remove <name>
+node "<plugin-root>/bin/agent-team.js" member remove <name>
 ```
 
 The field flags are `--agent --model --effort --advisor --reports-to --charter --isolation
@@ -71,8 +77,8 @@ Run the agreed commands one at a time. A refusal prints `{"status": "failed", "s
 and exits 1 without writing; show the summary and work out the fix with the user. Then confirm:
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/bin/agent-team.js" vendors
-node "${CLAUDE_PLUGIN_ROOT}/bin/agent-team.js" org
+node "<plugin-root>/bin/agent-team.js" vendors
+node "<plugin-root>/bin/agent-team.js" org
 ```
 
 The first write re-formats the file as 2-space JSON with one key per line. Mention it if the
