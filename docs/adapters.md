@@ -65,6 +65,12 @@ When the brief has `can_delegate`, each vendor adapter also reads the CLI's fina
 delegation and reports `delegating`, `failed` for a malformed one, or `ok`. The rule is under
 [How an answer is read as a delegation](how-it-works.md#how-an-answer-is-read-as-a-delegation).
 
+For a non-Claude adapter with a configured [advisor](configuration.md#advisor), the dispatcher
+calls the local Claude CLI with tools disabled. The result's `advisor` names the requested model.
+`usage.advisor_calls` counts consultations that returned a reply, `usage.advisor_reran` records
+whether the member ran again, and `usage.advisor_skipped` is false or the reason a step was skipped.
+`usage.models` includes tokens and cost under the model ID Claude reports.
+
 ### claude
 
 | Brief field | Becomes |
@@ -138,7 +144,8 @@ outcome passes, including no answer within 10 seconds. With `CODEX_API_KEY` or `
 set, the login check is skipped.
 
 `summary` is codex's last message, written with `-o` to `last-message.txt` beside the log.
-`advisor`, `permission_mode` and `source_root` are ignored.
+For the post-answer advisor call, the adapter supplies the last 16,000 characters of JSONL stdout.
+`permission_mode` and `source_root` are ignored.
 
 ### grok
 
@@ -155,7 +162,7 @@ Binary: `AGENT_TEAM_GROK_BIN`, else `grok` from `PATH`.
 The sandbox is set on both branches because grok's default is no sandbox. Web search is off so
 a snippet of the filtered repository cannot leave through a search query. `summary` is the
 `text` field of grok's JSON output; that parser has not been checked against a real successful
-run. `advisor`, `permission_mode` and `source_root` are ignored.
+run. `permission_mode` and `source_root` are ignored.
 
 On macOS with Docker Desktop installed, `--sandbox read-only` refuses to start because
 `/var/run/docker.sock` is a symlink, so `read-only` grok members fail. They fail closed; grok
@@ -216,7 +223,7 @@ it a workspace member's writes and shell commands are denied.
 `summary` is copilot's stdout under `-s`, which the docs describe as the agent's response alone.
 Exit `0` with nothing on stdout is reported as `failed`. `--output-format=json` is not used
 because its record shape is documented only for `copilot workflow run`. Copilot documents no
-cost or turn count for `-p`, so `usage` is not set. `advisor`, `permission_mode` and
+cost or turn count for `-p`, so only a dispatcher advisor supplies usage. `permission_mode` and
 `source_root` are ignored.
 
 The adapter stops copilot `min(5s, timeout_s / 4)` before `timeout_s`, as claude's does, and
@@ -353,8 +360,8 @@ read, so that summary has no partial answer.
 
 `summary` is the envelope's `response`. A run that exits non-zero or reports `status: ERROR`
 is `failed` with `agy exited <code>: <error>`, taken from the envelope's `error` or else the last
-line of stderr. `advisor` and `permission_mode` are ignored, and `source_root` only feeds the
-sandbox profile. `AGENT_TEAM_AGY_READ_ONLY=seatbelt` or `rules` forces one read-only guard, for
+line of stderr. An agy advisor sees the brief and answer without a tool trace.
+`permission_mode` is ignored, and `source_root` only feeds the sandbox profile. `AGENT_TEAM_AGY_READ_ONLY=seatbelt` or `rules` forces one read-only guard, for
 tests.
 
 `usage` is read from the envelope:

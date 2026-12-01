@@ -162,7 +162,7 @@ test('a fallback drops the member\'s model and effort, so the fallback agent run
   assert.equal(r.effort, null);
 });
 
-test('a fallback keeps the member\'s advisor, which only claude reads', () => {
+test('a fallback keeps the member\'s advisor', () => {
   const r = resolveMember(PINNED, 'explorer', { probe: only('claude') });
   assert.equal(r.advisor, 'sonnet');
 });

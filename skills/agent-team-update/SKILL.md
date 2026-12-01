@@ -61,7 +61,8 @@ When moving a member to another agent, check these with the user:
 
 - `model` and `effort` are passed to the new CLI as written. A claude model ID on codex or grok
   fails on the first run, so set the new vendor's model or unset it to get that CLI's default.
-- `advisor`, `permission_mode` and `allowed_tools` only take effect on claude.
+- A non-Claude member with `advisor` set gets a dispatcher consultation through the local Claude CLI.
+  `permission_mode` and `allowed_tools` only take effect on claude.
 - `distinct_from` compares agents. Moving a reviewer onto the agent of a member in its
   `distinct_from` gets it refused in any delegation where that member ran first. `vendors` lists
   these after the change.

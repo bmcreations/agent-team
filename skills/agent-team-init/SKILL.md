@@ -158,7 +158,7 @@ If `on_unavailable` falls a codex, grok or agy member back to claude, its `model
 dropped and claude runs its own defaults. To keep a fallen-back member on a chosen model, give it
 `"fallback": { "model": "sonnet", "effort": "medium" }`; either key can be left out.
 
-`advisor` is optional and only used when the member runs on claude. It sets Claude Code's
+`advisor` is optional. On the local claude adapter, it sets Claude Code's
 `advisorModel` for that member's run, so a member can get a different advisor from the one in
 the user's `~/.claude/settings.json`, which every claude member already inherits. The starter sets
 it on every member so the team gets an advisor whether or not the user's settings name one.
@@ -166,8 +166,11 @@ it on every member so the team gets an advisor whether or not the user's setting
 the advisor, without failing the run, when it is less capable than the member's model, when the
 account does not have the feature, or on a third-party provider. It also skips it for a model
 missing from the installed CLI's model catalog: Claude Code 2.1.285 skips it for
-`claude-haiku-5-5` and 2.1.294 runs it, so a Haiku member on an older CLI runs without an advisor. A codex, grok or agy member with an
-advisor ignores it unless `on_unavailable` falls it back to claude.
+`claude-haiku-5-5` and 2.1.294 runs it, so a Haiku member on an older CLI runs without an advisor.
+
+For a non-Claude member with `advisor` set, the dispatcher consults that model through the
+Claude CLI before the member starts and after it answers. Both calls have tools disabled.
+Blocking feedback triggers one more member run.
 
 `permission_mode` is optional and sets `--permission-mode` for a claude member with
 `isolation: "workspace"`. It defaults to `auto`; without a mode, headless `claude -p` refuses every
