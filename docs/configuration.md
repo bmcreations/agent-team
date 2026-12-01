@@ -36,14 +36,14 @@ Having both is an error, so move the file with `git mv .claude/agent-team.json .
 
 `/agent-team-init` stops if a config exists. Run `/agent-team-update` instead: it shows which
 vendor CLIs start and which members won't run as configured, then applies the changes you agree
-to. It runs these commands, which also work from a shell:
+to. It runs these commands, which also work from a shell, with `<plugin-root>` being the plugin install directory listed in the README for your host:
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/bin/agent-team.js" vendors [--json]
-node "${CLAUDE_PLUGIN_ROOT}/bin/agent-team.js" member add security --agent codex --reports-to orchestrator \
+node "<plugin-root>/bin/agent-team.js" vendors [--json]
+node "<plugin-root>/bin/agent-team.js" member add security --agent codex --reports-to orchestrator \
   --isolation read-only --deliverable review --charter "Review each diff for security issues."
-node "${CLAUDE_PLUGIN_ROOT}/bin/agent-team.js" member set reviewer --agent grok --unset model
-node "${CLAUDE_PLUGIN_ROOT}/bin/agent-team.js" member remove security
+node "<plugin-root>/bin/agent-team.js" member set reviewer --agent grok --unset model
+node "<plugin-root>/bin/agent-team.js" member remove security
 ```
 
 `vendors` runs the `probe` of every adapter in `adapters/` except `mock`. "binary found" means
