@@ -65,13 +65,13 @@ grep '\[AdvisorTool\]' /tmp/advisor.log
       "isolation": "read-only", "deliverable": "decision"
     },
     "explorer": {
-      "agent": "claude", "model": "claude-haiku-5-5", "effort": "medium", "advisor": "fable",
+      "agent": "claude", "model": "sonnet", "effort": "medium", "advisor": "fable",
       "reports_to": "orchestrator",
       "charter": "Locate code and report it as path:line. Never edits.",
       "isolation": "read-only", "deliverable": "document"
     },
     "worker": {
-      "agent": "claude", "model": "sonnet", "effort": "medium", "advisor": "fable",
+      "agent": "claude", "model": "sonnet", "effort": "high", "advisor": "fable",
       "reports_to": "orchestrator",
       "charter": "Make one scoped change and run the narrowest check that proves it.",
       "isolation": "workspace", "deliverable": "diff"
@@ -81,6 +81,12 @@ grep '\[AdvisorTool\]' /tmp/advisor.log
       "reports_to": "orchestrator",
       "charter": "Answer from outside sources, with a cited URL next to each claim.",
       "isolation": "none", "deliverable": "document"
+    },
+    "reviewer": {
+      "agent": "claude", "model": "claude-opus-5-5", "effort": "xhigh", "advisor": "fable",
+      "reports_to": "orchestrator",
+      "charter": "Review the worker's diff for correctness and report each finding with its path:line.",
+      "isolation": "read-only", "deliverable": "review"
     }
   },
   "deny_paths": ["<everything found in step 2>", "**/.env*"],
@@ -94,8 +100,8 @@ grep '\[AdvisorTool\]' /tmp/advisor.log
 the result is read from, not written back), `workspace` (a filtered clone on its own branch). It is
 never `worktree` — that isolation level was renamed before this config shape shipped.
 
-Every starter member runs on claude. To get a second vendor's review of the worker's diff, offer
-the user a member like this one, added under `members`:
+Every starter member runs on claude, the reviewer included. To get a second vendor's review of
+the worker's diff, offer the user this reviewer in place of the starter's:
 
 ```json
 "reviewer": {
@@ -105,16 +111,19 @@ the user a member like this one, added under `members`:
 }
 ```
 
-`distinct_from` compares agents, not members: it refuses to run the reviewer on the same agent the
-worker ran on, including when `on_unavailable` falls the reviewer back to claude. That is also why
+The starter's reviewer has no `distinct_from`, because `distinct_from` compares agents, not
+members: it refuses to run the reviewer on the same agent the worker ran on, including when
+`on_unavailable` falls the reviewer back to claude. That is also why
 `worker` does not carry `distinct_from: ["orchestrator"]` — both run on claude, and the dispatcher
 records the orchestrator's agent before its reports run, so the worker would be refused every time
 the orchestrator delegated to it.
 
 `model` and `effort` are optional and passed to the member's CLI as written. Leave either out to
 get that CLI's default. A model alias such as `sonnet` follows the CLI's own resolution and can
-change when the CLI updates; a full model ID pins it. The starter explorer runs on `claude-haiku-5-5`
-because it only searches and reports; the worker and researcher stay on `sonnet`. `effort` levels are the vendor's, not this
+change when the CLI updates; a full model ID pins it. The starter runs the orchestrator and the
+reviewer on `claude-opus-5-5`, since the team's decision and its last check rest on them, and the
+explorer, researcher and worker on `sonnet`. The explorer was on `claude-haiku-5-5` until all 3 of
+its runs in one project's log hit the 900-second timeout. `effort` levels are the vendor's, not this
 config's:
 
 | agent  | flag                                | levels                                                  |
@@ -134,7 +143,7 @@ it on every member so the team gets an advisor whether or not the user's setting
 the advisor, without failing the run, when it is less capable than the member's model, when the
 account does not have the feature, or on a third-party provider. It also skips it for a model
 missing from the installed CLI's model catalog: Claude Code 2.1.285 skips it for
-`claude-haiku-5-5` and 2.1.294 runs it, so an explorer on an older CLI runs without an advisor. A codex or grok member with an
+`claude-haiku-5-5` and 2.1.294 runs it, so a Haiku member on an older CLI runs without an advisor. A codex or grok member with an
 advisor ignores it unless `on_unavailable` falls it back to claude.
 
 `permission_mode` is optional and sets `--permission-mode` for a claude member with
