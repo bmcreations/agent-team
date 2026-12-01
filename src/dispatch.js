@@ -95,7 +95,7 @@ const clip = (text, n) => (typeof text === 'string' && text.length > n ? `${text
 function runNode(r) {
   return {
     member: r.member, ...(r.team ? { team: r.team } : {}),
-    agent: r.agent ?? null, model: r.model ?? null, advisor: r.advisor ?? null,
+    agent: r.agent ?? null, model: r.model ?? null, effort: r.effort ?? null, advisor: r.advisor ?? null,
     status: r.status, summary: clip(r.summary, 300), depth: r.depth ?? 0,
     elapsed_ms: r.elapsed_ms ?? null, usage: r.usage ?? null,
     ...(r.harness_issues?.length
@@ -134,13 +134,18 @@ function addUsage(total, u) {
           cost_usd: sum(prev.cost_usd, m.cost_usd) }
       : m;
   }
+  // The first round that could tell keeps the model and whether the advisor was skipped; a
+  // member does not change either between rounds.
+  const skipped = total.advisor_skipped ?? u.advisor_skipped;
   return {
+    model: total.model ?? u.model ?? null,
     duration_ms: sum(total.duration_ms, u.duration_ms),
     turns: sum(total.turns, u.turns),
     cost_usd: sum(total.cost_usd, u.cost_usd),
     session_id: total.session_id,
     session_ids: [...(total.session_ids ?? [total.session_id]), u.session_id],
     advisor_calls: sum(total.advisor_calls, u.advisor_calls),
+    ...(skipped !== undefined ? { advisor_skipped: skipped } : {}),
     models
   };
 }
@@ -602,8 +607,8 @@ export async function runMember({ preresolved = null, ...ctx }) {
 
     return {
       ...result,
-      member, agent: resolved.agent, model: resolved.model, advisor: resolved.advisor,
-      usage, elapsed_ms: Date.now() - started, warning: resolved.warning,
+      member, agent: resolved.agent, model: resolved.model, effort: resolved.effort ?? null,
+      advisor: resolved.advisor, usage, elapsed_ms: Date.now() - started, warning: resolved.warning,
       workspace, unmatchedDenyPaths, droppedSymlinks, depth, delegated,
       harness_issues: issues,
       ...(cloud ? { cloud } : {}),

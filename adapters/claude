@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync, mkdtempSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { tmpdir, homedir } from 'node:os';
 import { join } from 'node:path';
 import { answerOutcome } from '../src/delegation.js';
@@ -57,8 +58,13 @@ if (rawDiffMaxBufferOverride !== undefined) {
 // assistant line names the member's own model (the advisor's model never appears there).
 // The transcript is found by session id under any project folder, so the cwd-to-folder
 // escaping does not matter. null means it could not be read, which is not zero calls.
+//
+// After a timeout there is no envelope, so the transcript is all that says what the member
+// was doing: how many responses it got from the model, when it last wrote anything, and which
+// tool calls had no result yet when it was stopped. Claude Code writes the transcript as it
+// goes, and `claude` exits on SIGTERM without losing it.
 function readTranscript(sessionId) {
-  const none = { advisor_calls: null, model: null };
+  const none = { advisor_calls: null, model: null, turns: null, last_at: null, running: [] };
   if (!sessionId) return none;
   const projects = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects');
   let file = null;
@@ -71,21 +77,46 @@ function readTranscript(sessionId) {
   if (!file) return none;
   let calls = 0;
   let model = null;
+  let lastAt = null;
+  // One model response can span several transcript lines, one per content block.
+  const responses = new Set();
+  const pending = new Map();
   for (const line of readFileSync(file, 'utf8').split('\n')) {
-    if (!line.includes('"assistant"')) continue;
-    try {
-      const message = JSON.parse(line).message;
-      model ??= message?.model ?? null;
-      if (!Array.isArray(message?.content)) continue;
-      calls += message.content.filter((b) => b?.type === 'server_tool_use' && b.name === 'advisor').length;
-    } catch { /* a torn last line is skipped */ }
+    if (!line.trim()) continue;
+    let row;
+    try { row = JSON.parse(line); } catch { continue; /* a torn last line is skipped */ }
+    if (typeof row?.timestamp === 'string') lastAt = row.timestamp;
+    const content = Array.isArray(row?.message?.content) ? row.message.content : [];
+    if (row?.type === 'assistant') {
+      // Claude Code writes its own error messages as "<synthetic>" assistant lines.
+      if (row.message?.model === '<synthetic>') continue;
+      model ??= row.message?.model ?? null;
+      responses.add(row.message?.id ?? `line-${responses.size}`);
+      for (const b of content) {
+        if (b?.type === 'server_tool_use' && b.name === 'advisor') calls += 1;
+        if (b?.type === 'tool_use' && b.id) pending.set(b.id, b.name ?? 'a tool');
+      }
+    } else if (row?.type === 'user') {
+      for (const b of content) if (b?.type === 'tool_result') pending.delete(b.tool_use_id);
+    }
   }
-  return { advisor_calls: calls, model };
+  return { advisor_calls: calls, model, turns: responses.size, last_at: lastAt, running: [...pending.values()] };
+}
+
+// Whether Claude Code dropped the configured advisor, from the AdvisorTool lines of its debug
+// log (`--debug=AdvisorTool --debug-file`). The reason it logs, false when it enabled the
+// advisor for any call, and null when the log says neither: no advisor configured, or a
+// Claude Code whose log lines read differently.
+function advisorSkipped(debugPath) {
+  let text;
+  try { text = readFileSync(debugPath, 'utf8'); } catch { return null; }
+  if (/\[AdvisorTool\] Server-side tool enabled/.test(text)) return false;
+  return text.match(/\[AdvisorTool\] Skipping advisor - (.+)/)?.[1].trim() ?? null;
 }
 
 // What the report needs from claude's --output-format json envelope. modelUsage is keyed by
 // model, so the advisor's model shows up there with its own cost when it was called.
-function usageFrom(envelope) {
+function usageFrom(envelope, extra = {}) {
   const models = {};
   for (const [name, m] of Object.entries(envelope.modelUsage ?? {})) {
     models[name] = {
@@ -102,9 +133,13 @@ function usageFrom(envelope) {
     cost_usd: envelope.total_cost_usd ?? null,
     session_id: envelope.session_id ?? null,
     advisor_calls: transcript.advisor_calls,
+    ...extra,
     models
   };
 }
+
+// The last non-empty line of the CLI's stderr, for a run that ended without an envelope.
+const lastLine = (text) => text.split('\n').map((l) => l.trim()).filter(Boolean).pop() ?? null;
 
 // Commits, working tree and untracked files against the workspace's base (src/diffbase.js).
 function gitDiff(cwd, logDir, extra = []) {
@@ -170,7 +205,16 @@ if (sub === 'probe') {
     // string merged over the user's settings. Claude Code can still skip the advisor (the
     // executor outranks it, the feature is off for the account, a third-party provider);
     // `claude --debug` logs "[AdvisorTool] Skipping advisor - <reason>" when it does.
-    if (brief.advisor) args.push('--settings', JSON.stringify({ advisorModel: brief.advisor }));
+    // The advisor-only debug log is a few lines, and is how advisor_skipped is read.
+    const debugPath = join(logDir, 'advisor.log');
+    if (brief.advisor) {
+      args.push('--settings', JSON.stringify({ advisorModel: brief.advisor }),
+        '--debug=AdvisorTool', '--debug-file', debugPath);
+    }
+    // Named up front, so the transcript can still be found after a timeout, when there is no
+    // envelope to read the session id from.
+    const sessionId = randomUUID();
+    args.push('--session-id', sessionId);
     // With no mode, headless `claude -p` refuses every tool call that would prompt, and only
     // the user's own allowlist gets through, so a workspace member could not edit its clone.
     //
@@ -195,12 +239,37 @@ if (sub === 'probe') {
     // clone in the cache with no origin it cannot reach a hub index. REFLECT_ROOT points it at
     // the checkout instead. No other adapter sets it: see docs/how-it-works.md.
     const env = brief.source_root ? { ...process.env, REFLECT_ROOT: brief.source_root } : undefined;
-    const timeoutMs = (brief.timeout_s ?? 900) * 1000;
+    // The dispatcher SIGKILLs this process group when the same timeout_s runs out, and its
+    // timer starts first, so a timer of equal length here never fired: every timeout reached
+    // the run log as the dispatcher's, with no word on what the member had done. Stopping
+    // claude a few seconds early leaves time to read its transcript and answer.
+    const budgetMs = (brief.timeout_s ?? 900) * 1000;
+    const timeoutMs = budgetMs - Math.min(5000, Math.floor(budgetMs / 4));
+    const advisorOf = () => (brief.advisor ? { advisor_skipped: advisorSkipped(debugPath) } : {});
+    const started = Date.now();
     const r = spawnSync('claude', args, { cwd: brief.cwd, stdio: 'pipe', timeout: timeoutMs, env });
 
     writeFileSync(logPath, (r.stdout ?? '').toString() + (r.stderr ?? '').toString());
 
-    if (r.status === null) {
+    if (r.error?.code === 'ETIMEDOUT') {
+      // spawnSync's own timer is the only source of ETIMEDOUT: an outside kill sets a signal
+      // and no error. Claude Code 2.1.332 traps the SIGTERM and exits 143, so the exit code is
+      // not null here; ETIMEDOUT is checked before it for that reason.
+      const t = readTranscript(sessionId);
+      const did = t.turns == null
+        ? 'its session transcript was not found'
+        : `${t.turns} model response(s), last activity ${t.last_at ?? 'unknown'}` +
+          (t.running.length ? `, stopped while running ${t.running.join(', ')}` : '');
+      process.stdout.write(JSON.stringify({
+        status: 'timeout', timed_out: true,
+        summary: `claude timed out after ${timeoutMs}ms: ${did}`,
+        usage: {
+          model: t.model, duration_ms: Date.now() - started, turns: t.turns, cost_usd: null,
+          session_id: sessionId, advisor_calls: t.advisor_calls, ...advisorOf(), models: {}
+        },
+        log_path: logPath
+      }) + '\n', () => process.exit(0));
+    } else if (r.status === null) {
       // The process never produced a numeric exit code: it either never started or was killed.
       // brief.cwd was confirmed to exist above, but that check and this spawn are not atomic —
       // it is a time-of-check/time-of-use gap, not a guarantee. If brief.cwd is removed in the
@@ -208,29 +277,31 @@ if (sub === 'probe') {
       // cwd, not from a missing "claude" binary, and the two are indistinguishable from here.
       // That race is exceedingly unlikely in practice, so the common cause is still named, but
       // without claiming a certainty this check does not have.
-      // Empirically verified on this Node version (v26): spawnSync's own `timeout` option sets
-      // BOTH error.code === 'ETIMEDOUT' AND signal === 'SIGTERM' when it fires. So ETIMEDOUT
-      // alone is sufficient to identify our own timeout, and a bare SIGTERM with no ETIMEDOUT
-      // is something else entirely — the child was killed by something outside this process
-      // (an OOM killer, `pkill claude`, a supervisor). Reporting every SIGTERM as "timed out
-      // after Nms" fabricates a duration and a cause that this signal alone does not establish.
+      // A SIGTERM without ETIMEDOUT came from outside this process (an OOM killer, `pkill
+      // claude`, a supervisor), so it is not reported as a timeout.
       let summary;
-      if (r.error?.code === 'ETIMEDOUT') {
-        summary = `claude timed out after ${timeoutMs}ms`;
-      } else if (r.error?.code === 'ENOENT') {
+      if (r.error?.code === 'ENOENT') {
         summary = 'claude is not installed or not on PATH (or brief.cwd was removed after being checked)';
       } else if (r.signal) {
         summary = `claude was terminated by signal ${r.signal}`;
       } else {
         summary = `claude exited abnormally (signal: none, error: ${r.error?.code ?? 'unknown'})`;
       }
-      process.stdout.write(JSON.stringify({
-        status: 'failed', summary, log_path: logPath,
-        ...(r.error?.code === 'ETIMEDOUT' ? { timed_out: true } : {})
-      }) + '\n', () => process.exit(0));
+      process.stdout.write(JSON.stringify({ status: 'failed', summary, log_path: logPath }) + '\n',
+        () => process.exit(0));
     } else if (r.status !== 0) {
+      // An API error (an unknown model, an expired login) still prints the envelope, with the
+      // message in `result`; anything else leaves its last word on stderr.
+      let envelope = null;
+      try { envelope = JSON.parse(r.stdout.toString()); } catch { /* no envelope */ }
+      const api = envelope?.api_error_status ? ` (API error ${envelope.api_error_status})` : '';
+      const detail = (typeof envelope?.result === 'string' && envelope.result) ||
+        lastLine((r.stderr ?? '').toString());
       process.stdout.write(JSON.stringify({
-        status: 'failed', summary: `claude exited ${r.status}`, log_path: logPath
+        status: 'failed',
+        summary: `claude exited ${r.status}${api}${detail ? `: ${detail}` : ''}`,
+        usage: envelope ? usageFrom(envelope, advisorOf()) : null,
+        log_path: logPath
       }) + '\n', () => process.exit(0));
     } else {
       let summary = '';
@@ -241,7 +312,7 @@ if (sub === 'probe') {
         summary = envelope.result ?? '';
         denied = (envelope.permission_denials ?? []).map((d) => d.tool_name)
           .filter((t) => !FEEDBACK_TOOLS.includes(t));
-        usage = usageFrom(envelope);
+        usage = usageFrom(envelope, advisorOf());
       } catch { summary = r.stdout.toString().slice(0, 4000); }
 
       // A workspace member with refused tool calls may not have done its work, whatever its

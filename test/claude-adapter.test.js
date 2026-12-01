@@ -521,13 +521,156 @@ test('a hung claude is reported as a timeout, distinctly from a missing binary o
 
   const cwd = mkdtempSync(join(tmpdir(), 'agent-team-claude-timeoutcwd-'));
   const brief = { ...briefForCwd(cwd), timeout_s: 0.2 };
+  const configDir = mkdtempSync(join(tmpdir(), 'agent-team-claude-config-'));
 
   const res = await runAdapter(ADAPTER, 'run', {
-    brief, env: { PATH: `${stubDir}:${process.env.PATH}` }, timeoutMs: 10_000
+    brief, env: { PATH: `${stubDir}:${process.env.PATH}`, CLAUDE_CONFIG_DIR: configDir }, timeoutMs: 10_000
   });
 
-  assert.equal(res.status, 'failed');
-  assert.match(res.summary, /timed out/);
+  assert.equal(res.status, 'timeout');
+  assert.equal(res.timed_out, true);
+  assert.match(res.summary, /timed out after \d+ms: its session transcript was not found/);
+});
+
+// A claude that starts a Bash call and never finishes it, as the three explorer timeouts in
+// #40 did. It writes its transcript under the session id the adapter passes, as Claude Code
+// does while it runs.
+function createStuckClaudeStub() {
+  const stubDir = mkdtempSync(join(tmpdir(), 'agent-team-claude-stuck-'));
+  const stubPath = join(stubDir, 'claude');
+  const rows = [
+    { type: 'user', timestamp: '2026-11-28T10:00:00.000Z', message: { content: 'go' } },
+    { type: 'assistant', timestamp: '2026-11-28T10:00:05.000Z',
+      message: { id: 'msg_1', model: 'claude-haiku-4-5', content: [{ type: 'text', text: 'looking' }] } },
+    { type: 'assistant', timestamp: '2026-11-28T10:00:06.000Z',
+      message: { id: 'msg_1', model: 'claude-haiku-4-5', content: [{ type: 'tool_use', id: 'toolu_1', name: 'Read', input: {} }] } },
+    { type: 'user', timestamp: '2026-11-28T10:00:07.000Z',
+      message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'x' }] } },
+    { type: 'assistant', timestamp: '2026-11-28T10:13:52.000Z',
+      message: { id: 'msg_2', model: 'claude-haiku-4-5', content: [{ type: 'tool_use', id: 'toolu_2', name: 'Bash', input: {} }] } }
+  ];
+  writeFileSync(stubPath, [
+    '#!/usr/bin/env node',
+    "const fs = require('node:fs');",
+    "const path = require('node:path');",
+    "const id = process.argv[process.argv.indexOf('--session-id') + 1];",
+    "const dir = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', '-stuck-cwd');",
+    'fs.mkdirSync(dir, { recursive: true });',
+    `fs.writeFileSync(path.join(dir, id + '.jsonl'), ${JSON.stringify(rows.map((r) => JSON.stringify(r)).join('\n'))});`,
+    'setInterval(() => {}, 1000);',
+    ''
+  ].join('\n'));
+  chmodSync(stubPath, 0o755);
+  return stubDir;
+}
+
+test('a timeout reaches the run log from the adapter, with what the session was doing, when dispatch allows the same time', async () => {
+  // Dispatch kills the adapter's process group at the brief's own timeout_s. With equal timers
+  // the dispatcher's fired first and the result was its bare "adapter timed out".
+  const stubDir = createStuckClaudeStub();
+  const cwd = mkdtempSync(join(tmpdir(), 'agent-team-claude-stuckcwd-'));
+  const configDir = mkdtempSync(join(tmpdir(), 'agent-team-claude-config-'));
+  const brief = { ...briefForCwd(cwd), timeout_s: 4 };
+
+  const res = await runAdapter(ADAPTER, 'run', {
+    brief, env: { PATH: `${stubDir}:${process.env.PATH}`, CLAUDE_CONFIG_DIR: configDir }, timeoutMs: 4000
+  });
+
+  assert.equal(res.status, 'timeout');
+  assert.equal(res.timed_out, true);
+  assert.match(res.summary, /^claude timed out after 3000ms: 2 model response\(s\), last activity 2026-11-28T10:13:52.000Z, stopped while running Bash$/);
+  assert.equal(res.usage.model, 'claude-haiku-4-5');
+  assert.equal(res.usage.turns, 2);
+  assert.equal(res.usage.cost_usd, null);
+  assert.match(res.usage.session_id, /^[0-9a-f-]{36}$/);
+});
+
+function createExitingClaudeStub({ stdout = '', stderr = '', code }) {
+  const stubDir = mkdtempSync(join(tmpdir(), 'agent-team-claude-exit-'));
+  const stubPath = join(stubDir, 'claude');
+  writeFileSync(stubPath, [
+    '#!/usr/bin/env node',
+    `process.stdout.write(${JSON.stringify(stdout)});`,
+    `process.stderr.write(${JSON.stringify(stderr)});`,
+    `process.exitCode = ${code};`,
+    ''
+  ].join('\n'));
+  chmodSync(stubPath, 0o755);
+  return stubDir;
+}
+
+test('a non-zero exit says why: the envelope result on an API error, else the last stderr line', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'agent-team-claude-exitcwd-'));
+  const configDir = mkdtempSync(join(tmpdir(), 'agent-team-claude-config-'));
+  const env = (stubDir) => ({ PATH: `${stubDir}:${process.env.PATH}`, CLAUDE_CONFIG_DIR: configDir });
+
+  // Shaped like `claude -p --output-format json --model <unknown>`, which exits 1.
+  const envelope = {
+    type: 'result', is_error: true, api_error_status: 404, session_id: 'sess-404',
+    result: 'There is an issue with the selected model (no-such-model).', num_turns: 1, total_cost_usd: 0
+  };
+  const api = await runAdapter(ADAPTER, 'run', {
+    brief: briefForCwd(cwd), env: env(createExitingClaudeStub({ stdout: JSON.stringify(envelope) + '\n', code: 1 }))
+  });
+  assert.equal(api.status, 'failed');
+  assert.equal(api.summary, 'claude exited 1 (API error 404): There is an issue with the selected model (no-such-model).');
+  assert.equal(api.usage.session_id, 'sess-404');
+
+  const crash = await runAdapter(ADAPTER, 'run', {
+    brief: briefForCwd(cwd),
+    env: env(createExitingClaudeStub({ stderr: 'starting\nError: config is not valid JSON\n\n', code: 2 }))
+  });
+  assert.equal(crash.status, 'failed');
+  assert.equal(crash.summary, 'claude exited 2: Error: config is not valid JSON');
+  assert.equal(crash.usage, null);
+});
+
+// A stub that writes the AdvisorTool lines Claude Code 2.1.332 writes to --debug-file, copied
+// from real runs: sonnet with an opus advisor, and sonnet with a haiku one.
+function createAdvisorLogClaudeStub(lines) {
+  const stubDir = mkdtempSync(join(tmpdir(), 'agent-team-claude-advlog-'));
+  const stubPath = join(stubDir, 'claude');
+  writeFileSync(stubPath, [
+    '#!/usr/bin/env node',
+    "const fs = require('node:fs');",
+    "const i = process.argv.indexOf('--debug-file');",
+    `if (i !== -1) fs.writeFileSync(process.argv[i + 1], ${JSON.stringify(lines.join('\n'))});`,
+    "process.stdout.write(JSON.stringify({ result: 'done', session_id: 'sess-adv' }) + '\\n');",
+    ''
+  ].join('\n'));
+  chmodSync(stubPath, 0o755);
+  return stubDir;
+}
+
+test('advisor_skipped is the reason Claude Code logged, false when it enabled the advisor, and absent with no advisor', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'agent-team-claude-advcwd-'));
+  initGitFixtureRepo(cwd);
+  const configDir = mkdtempSync(join(tmpdir(), 'agent-team-claude-config-'));
+  const run = (lines, advisor) => runAdapter(ADAPTER, 'run', {
+    brief: { ...briefForCwd(cwd), advisor },
+    env: { PATH: `${createAdvisorLogClaudeStub(lines)}:${process.env.PATH}`, CLAUDE_CONFIG_DIR: configDir }
+  });
+  const ts = '2026-11-30T15:00:00.000Z [DEBUG] ';
+
+  const skipped = await run([
+    `${ts}[AdvisorTool] Advisor model: haiku`,
+    `${ts}[AdvisorTool] Skipping advisor - claude-haiku-5-5 cannot advise claude-sonnet-5-5 (advisor must be at least as capable as the base model)`
+  ], 'haiku');
+  assert.equal(skipped.usage.advisor_skipped,
+    'claude-haiku-5-5 cannot advise claude-sonnet-5-5 (advisor must be at least as capable as the base model)');
+
+  const enabled = await run([
+    `${ts}[AdvisorTool] Advisor model: opus`,
+    `${ts}[AdvisorTool] Server-side tool enabled with claude-opus-5-5 as the advisor model`
+  ], 'opus');
+  assert.equal(enabled.usage.advisor_skipped, false);
+
+  // A log with neither line says nothing either way.
+  const unknown = await run([`${ts}[AdvisorTool] Advisor model: opus`], 'opus');
+  assert.equal(unknown.usage.advisor_skipped, null);
+
+  const none = await run([], null);
+  assert.equal('advisor_skipped' in none.usage, false);
 });
 
 test('a claude process killed by an external SIGTERM is reported as signal-terminated, not as our timeout', async () => {

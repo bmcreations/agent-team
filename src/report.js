@@ -38,6 +38,22 @@ const formatCount = (n) => (n == null ? '—' : String(n));
 // the row below it.
 const workModel = (node) => (node.team ? 'team' : node.model ?? node.usage?.model ?? node.agent ?? '—');
 
+// Why a member did not finish ok: the first line of its summary. The run log keeps every
+// summary, clipped to 300 characters; a refused tool call's runs on with the member's own.
+function reason(node) {
+  const first = (node.summary ?? '').split('\n').map((l) => l.trim()).find(Boolean);
+  if (!first) return 'no reason recorded';
+  return first.length > 200 ? `${first.slice(0, 200)}…` : first;
+}
+
+// A harness issue that only repeats its member's reason, as a timeout's does.
+const repeatsReason = (node, issue) => typeof issue.message === 'string' && issue.message !== '' &&
+  (node.summary ?? '').startsWith(issue.message.replace(/…$/, ''));
+
+// Columns are named, so an optional one does not shift which are right-aligned.
+const NUMERIC = new Set(['runs', 'failed', 'timeout', 'elapsed', 'median', 'turns', 'cost', 'tokens', 'advisor']);
+const numericColumns = (header) => new Set(header.flatMap((h, i) => (NUMERIC.has(h) ? [i] : [])));
+
 function table(rows, rightAligned) {
   const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
   return rows.map((r) => r.map((cell, i) => (
@@ -65,23 +81,30 @@ function sumTree(node, pick) {
 export function renderRun(run) {
   const nodes = flatten(run.tree, '', true, true, []);
   const withTokens = nodes.some(([n]) => n.usage?.tokens);
-  const header = ['member', 'model', 'status', 'elapsed', 'turns', 'cost', ...(withTokens ? ['tokens'] : []), 'advisor'];
+  // Runs logged before effort was recorded, and members with none set, leave it out.
+  const withEffort = nodes.some(([n]) => n.effort);
+  const header = ['member', 'model', ...(withEffort ? ['effort'] : []), 'status', 'elapsed', 'turns', 'cost',
+    ...(withTokens ? ['tokens'] : []), 'advisor'];
   const rows = nodes.map(([n, label]) => [
-    label, workModel(n), n.status, formatDuration(n.elapsed_ms),
+    label, workModel(n), ...(withEffort ? [n.effort ?? '—'] : []), n.status, formatDuration(n.elapsed_ms),
     formatCount(n.usage?.turns), formatCost(n.usage?.cost_usd),
     ...(withTokens ? [formatCount(n.usage?.tokens)] : []), formatCount(n.usage?.advisor_calls)
   ]);
   const cost = sumTree(run.tree, (n) => n.usage?.cost_usd ?? null);
   const advisor = sumTree(run.tree, (n) => n.usage?.advisor_calls ?? null);
+  const notOk = nodes.filter(([n]) => n.status !== 'ok').map(([n]) => `- ${n.member} ${n.status}: ${reason(n)}`);
   // Each node keeps its own harness issues (src/issues.js); runs logged before they were
-  // recorded, and an extension's runs, have none.
-  const issues = nodes.flatMap(([n]) => (n.harness_issues ?? []).map((i) => `- ${n.member} ${i.kind} (${i.source}): ${i.message ?? ''}`.trimEnd()));
+  // recorded, and an extension's runs, have none. One that repeats the reason above is left out.
+  const issues = nodes.flatMap(([n]) => (n.harness_issues ?? [])
+    .filter((i) => n.status === 'ok' || !repeatsReason(n, i))
+    .map((i) => `- ${n.member} ${i.kind} (${i.source}): ${i.message ?? ''}`.trimEnd()));
   return [
     `${run.at}  ${run.task ?? ''}`.trimEnd(),
     '',
-    table([header, ...rows], new Set(withTokens ? [3, 4, 5, 6, 7] : [3, 4, 5, 6])),
+    table([header, ...rows], numericColumns(header)),
     '',
     `total ${formatDuration(run.tree.elapsed_ms)}  ${formatCost(cost)}  advisor calls ${formatCount(advisor)}`,
+    ...(notOk.length ? ['', `not ok (${notOk.length}):`, ...notOk] : []),
     ...(issues.length
       ? ['', `harness issues (${issues.length})${run.run_id ? `, run ${run.run_id}` : ''}; \`agent-team issues\` lists them all:`, ...issues]
       : [])
@@ -94,35 +117,58 @@ function median(values) {
   return sorted[Math.floor(sorted.length / 2)];
 }
 
+// How many of the latest not-ok runs --all lists; --json has every record.
+const NOT_OK_SHOWN = 10;
+
 // Per-member totals across every logged run. "advisor" is runs that called it over runs
 // whose transcript could be read, so a member on codex or grok shows "—", not "0/3".
+// "failed" leaves out timeouts, which have their own column, and the latest runs that did not
+// finish ok are listed under the table with their reasons.
 export function renderTotals(runs) {
   const byMember = new Map();
-  const visit = (n) => {
-    const m = byMember.get(n.member) ?? [];
-    m.push(n);
-    byMember.set(n.member, m);
-    n.delegated.forEach(visit);
-  };
-  runs.forEach((r) => visit(r.tree));
+  const notOk = [];
+  for (const run of runs) {
+    const visit = (n) => {
+      const m = byMember.get(n.member) ?? [];
+      m.push(n);
+      byMember.set(n.member, m);
+      if (n.status !== 'ok') notOk.push([run, n]);
+      n.delegated.forEach(visit);
+    };
+    visit(run.tree);
+  }
 
   const withTokens = [...byMember.values()].some((nodes) => nodes.some((n) => n.usage?.tokens));
-  const header = ['member', 'runs', 'failed', 'median', 'cost', ...(withTokens ? ['tokens'] : []), 'advisor'];
+  const header = ['member', 'runs', 'failed', 'timeout', 'median', 'cost', ...(withTokens ? ['tokens'] : []), 'advisor'];
   const rows = [...byMember].map(([member, nodes]) => {
     const costs = nodes.map((n) => n.usage?.cost_usd).filter((c) => c != null);
     const known = nodes.filter((n) => n.usage?.advisor_calls != null);
+    const timeouts = nodes.filter((n) => n.status === 'timeout').length;
     return [
-      member, String(nodes.length), String(nodes.filter((n) => n.status !== 'ok').length),
+      member, String(nodes.length), String(nodes.filter((n) => n.status !== 'ok').length - timeouts), String(timeouts),
       formatDuration(median(nodes.map((n) => n.elapsed_ms).filter((v) => v != null))),
       costs.length ? formatCost(costs.reduce((a, b) => a + b, 0)) : '—',
       ...(withTokens ? [formatCount(nodes.reduce((a, n) => a + (n.usage?.tokens ?? 0), 0) || null)] : []),
       known.length ? `${known.filter((n) => n.usage.advisor_calls > 0).length}/${known.length}` : '—'
     ];
   });
+  // Newest run first, each run's members in tree order.
+  const byRun = new Map();
+  for (const [run, n] of notOk) byRun.set(run, [...(byRun.get(run) ?? []), [run, n]]);
+  const latest = [...byRun.values()].reverse().flat().slice(0, NOT_OK_SHOWN).map(([run, n]) => {
+    const on = [workModel(n), n.effort].filter(Boolean).join(' ');
+    return `- ${run.at.slice(0, 16)}  ${n.member} (${on}) ${n.status}: ${reason(n)}`;
+  });
   return [
     `${runs.length} delegation(s) since ${runs[0].at}`,
     '',
-    table([header, ...rows], new Set(withTokens ? [1, 2, 3, 4, 5] : [1, 2, 3, 4]))
+    table([header, ...rows], numericColumns(header)),
+    ...(latest.length
+      ? ['', notOk.length > latest.length
+          ? `not ok (${notOk.length}), latest ${latest.length}; --json has the rest:`
+          : `not ok (${notOk.length}):`,
+        ...latest]
+      : [])
   ].join('\n');
 }
 

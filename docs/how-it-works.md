@@ -242,7 +242,7 @@ member, whose row shows `team` in the model column. They are not also written to
 project's log.
 
 A line holds `v`, `at` (when the dispatch started), `run_id`, `project`, `task` (first 200
-characters) and `tree`. Each node of `tree` keeps `member`, `agent`, `model`, `advisor`,
+characters) and `tree`. Each node of `tree` keeps `member`, `agent`, `model`, `effort`, `advisor`,
 `status`, `summary` (first 300 characters), `depth`, `elapsed_ms`, `usage` and `delegated`,
 plus `harness_issues` (`kind`, `source`, the first 200 characters of `message`) when the
 member hit any. The full issues are in the [issues log](harness-issues.md).
@@ -257,12 +257,16 @@ node "${CLAUDE_PLUGIN_ROOT}/bin/agent-team.js" report [--project <dir>] [--all] 
 ```
 
 With no flags it prints the last delegation as a tree. Turns, cost and advisor calls on each
-row are that member's own; `elapsed` includes the reports it waited on. `--all` prints
-per-member totals: runs, failures (any status other than `ok`), median elapsed, total cost,
-and runs that called the advisor out of runs whose transcript could be read. A manager whose
-rounds mixed a readable and an unreadable transcript counts as readable, so the advisor rate is
-approximate. `--json` prints the raw records. A run that hit harness issues lists them under
-its table; `agent-team issues` groups them across every run and project.
+row are that member's own; `elapsed` includes the reports it waited on. An `effort` column
+appears when any member in the run has one set. Under the table, each member that did not
+finish `ok` is listed with the first line of its summary, which says why. `--all` prints
+per-member totals: runs, failures (any status other than `ok` or `timeout`), timeouts,
+median elapsed, total cost, and runs that called the advisor out of runs whose transcript
+could be read. A manager whose rounds mixed a readable and an unreadable transcript counts as
+readable, so the advisor rate is approximate. Under the totals, the latest ten members that did
+not finish `ok` are listed with their model, effort and reason. `--json` prints the raw
+records. A run that hit harness issues lists them under its table, apart from one that only
+repeats a member's reason; `agent-team issues` groups them across every run and project.
 
 Only delegations started through agent-team are logged. A member played by your own
 interactive session, usually the orchestrator, never appears.
