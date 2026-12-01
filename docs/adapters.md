@@ -23,7 +23,7 @@ on an unknown subcommand.
 
 A `run` result needs `status`, one of `ok`, `failed`, `timeout` or `delegating`, and on `ok`,
 a string `summary`. An optional `usage` object is copied into the run log; only the claude
-adapter sets it, so codex and grok members show `—` in the report. `delegating` also needs `delegations`; see
+adapter sets it, so codex, grok and copilot members show `—` in the report. `delegating` also needs `delegations`; see
 [Delegation](how-it-works.md#delegation). Two optional fields feed the
 [issues log](harness-issues.md): `timed_out: true` says the vendor CLI hit the adapter's own
 timer, and dispatch then records the result as `timeout` even if the adapter said `failed`;
@@ -55,7 +55,7 @@ under the right run and member:
 
 ## Shipped adapters
 
-The three vendor adapters share a shape. They run the CLI once with the brief's `task` as
+The four vendor adapters share a shape. They run the CLI once with the brief's `task` as
 the prompt, write its full output to `session.log` in a fresh `agent-team-<vendor>-*`
 directory under the system temp directory, and return that path as `log_path`. After the run
 they compute `artifacts.diff` from the workspace, with new files included through a throwaway
@@ -161,6 +161,97 @@ On macOS with Docker Desktop installed, `--sandbox read-only` refuses to start b
 `/var/run/docker.sock` is a symlink, so `read-only` grok members fail. They fail closed; grok
 does not run unprotected.
 
+### copilot
+
+GitHub Copilot CLI. This adapter has not been run against a real copilot binary. Its flags come
+from GitHub's [command reference][copilot-cmd], [programmatic reference][copilot-prog],
+[allowing tools][copilot-tools] and [local sandboxing][copilot-sbx] pages, and its tests drive a
+fake that models only what those pages state.
+
+| Brief field | Becomes |
+|---|---|
+| `task` | `-p <task> -s -C <cwd> --no-ask-user --no-color --no-auto-update --disable-builtin-mcps --disable-mcp-server=computer-use` |
+| `model` | `--model` |
+| `effort` | `--effort=<effort>` |
+| `read_only` | `--available-tools=view,glob,grep,rg --allow-tool=read --deny-tool=write,shell,url,memory` |
+| otherwise | `--allow-all-tools --sandbox --deny-tool=url` |
+
+Binary: `AGENT_TEAM_COPILOT_BIN`, else `copilot` from `PATH`.
+
+Copilot has no read-only sandbox. `--sandbox` gives the working directory read and write access.
+Shell commands, built-in searches and local MCP servers run inside the OS sandbox; the built-in
+file tools check the same policy in software, and remote MCP servers are outside it
+([understanding local sandboxing][copilot-sbxc]). So copilot's own permission rules back
+`read_only`, in three layers:
+
+- `--available-tools` leaves the model only the read and search tools. A tool outside that set
+  cannot be used even if a rule allows it.
+- `--deny-tool` denies the `write`, `shell`, `url` and `memory` permission kinds. The docs say a
+  deny rule beats every allow rule, `--allow-all`, and approvals saved in
+  `permissions-config.json`.
+- Only `read` is allowed. In a `-p` run, a request that needs approval and has none is denied.
+
+That is a rule inside copilot, not a kernel sandbox like grok's. It also takes the shell away
+from read-only members, so they cannot run tests or `git log`. `isolation: none` reaches the
+adapter as `read_only` too and gets the same flags.
+
+The third layer holds only if nothing else grants approval, so on both branches the adapter
+removes five environment variables before it starts copilot. `COPILOT_ALLOW_ALL` is the same
+grant as `--allow-all`, and set to `true` it also loads the working directory's hooks, plugins
+and MCP servers. `COPILOT_ASSISTED_APPROVAL` turns on a safety review that can approve requests
+and outranks `--allow-all-tools`. `GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS`, `_REPO_HOOKS` and
+`_WORKSPACE_MCP` load the repository's extensions, hooks and MCP servers in a `-p` run. Without
+this, one line in a shell profile would widen every copilot member.
+
+A workspace member gets `--allow-all-tools`, not `--allow-all`, which would also turn off
+copilot's path and URL checks. `url` is denied on both branches for the reason grok runs without
+web search. `--disable-builtin-mcps` turns off the GitHub MCP server copilot starts whenever it
+is signed in; that server's default tools include writing labels on the GitHub repository.
+`--disable-builtin-mcps` leaves `computer-use` running, so it is turned off by name. It is off by
+default, but `/computer on` saves the preference, and with it on a workspace member could drive
+desktop applications outside its workspace. A managed policy that sets
+`permissions.disableBypassPermissionsMode` to `disable` suppresses `--allow-all-tools`, so under
+it a workspace member's writes and shell commands are denied.
+
+`summary` is copilot's stdout under `-s`, which the docs describe as the agent's response alone.
+Exit `0` with nothing on stdout is reported as `failed`. `--output-format=json` is not used
+because its record shape is documented only for `copilot workflow run`. Copilot documents no
+cost or turn count for `-p`, so `usage` is not set. `advisor`, `permission_mode` and
+`source_root` are ignored.
+
+The adapter stops copilot `min(5s, timeout_s / 4)` before `timeout_s`, as claude's does, and
+reports `timed_out: true` before it looks at the exit code.
+
+The docs do not say, and the adapter assumes:
+
+- How `-p` answers SIGTERM. Exit 130 is documented for `copilot workflow run` only. The timeout
+  check holds whether copilot dies by the signal or exits 130.
+- Where `-p` writes errors. The failure summary is the last line of stderr, else of stdout.
+- How a missing or expired sign-in shows up in `-p`. `copilot login` defaults to a browser flow;
+  whether a `-p` run fails or waits on one is not stated.
+- That `-s` also leaves out the `--resume` hint and that markdown is not rendered when stdout is
+  not a terminal.
+- Whether `--available-tools` hides tools from MCP servers the user configured. If it does not,
+  those calls still need approval, which a `-p` run denies. No flag turns off every
+  user-configured server; `--disable-mcp-server` takes one name.
+- What `--sandbox` does when the OS sandbox cannot start, and whether `--allow-all-tools`
+  approves the retry outside the sandbox that the sandboxing page says is on by default.
+
+Two documented prompt features can catch a brief. A prompt that starts with `/` runs as a slash
+command; a brief starts with agent-team's own sections, so it never does. `@path` in a prompt
+attaches that file, so a task that mentions `@scope/package` may attach a file by that name.
+
+`probe` checks only that `copilot --version` exits `0`. AWS's Copilot CLI is also installed as
+`copilot` and answers `--version` ([AWS install guide][aws-copilot]); with that one on `PATH`,
+`probe` would pass and `run` would fail.
+
+[copilot-cmd]: https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference
+[copilot-prog]: https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-programmatic-reference
+[copilot-tools]: https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/allowing-tools
+[copilot-sbx]: https://docs.github.com/en/copilot/how-tos/cloud-and-local-sandboxes/using-local-sandboxing
+[copilot-sbxc]: https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/understanding-local-sandboxing
+[aws-copilot]: https://docs.aws.amazon.com/AmazonECS/latest/developerguide/copilot-install.html
+
 ### mock
 
 For tests. `run` reads a JSON script from `AGENT_TEAM_MOCK_SCRIPT` and prints it back with the
@@ -185,8 +276,12 @@ A graceful `failed` passes, so a conformant adapter honours the contract; it has
 necessarily reached a model. To require a successful run against the real CLIs:
 
 ```bash
-AGENT_TEAM_CONFORMANCE=codex,grok npm test
+AGENT_TEAM_CONFORMANCE=codex,grok,copilot npm test
 ```
+
+`test/copilot-adapter.test.js` also runs the suite against copilot through
+`test/fixtures/copilot-fake`, a stand-in built from GitHub's docs rather than captured from a
+real run.
 
 ## Adding an adapter
 

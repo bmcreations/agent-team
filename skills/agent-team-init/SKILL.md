@@ -1,15 +1,27 @@
 ---
 name: agent-team-init
-description: Use when setting up agent-team in a project for the first time — writes .claude/agent-team.json with a starter member table and a seeded denylist.
+description: Use when setting up agent-team in a project for the first time — writes .agent-team.json with a starter member table and a seeded denylist.
 user-invocable: true
 allowed-tools: [Bash, Read, Write, Glob]
 ---
 
 # Initialise agent-team for this project
 
+Commands below write the plugin's install directory as `<plugin-root>`: two levels above this
+skill's directory (`skills/agent-team-init/` in the plugin), the directory that holds
+`bin/agent-team.js`. Claude Code fills in this skill's directory here: `${CLAUDE_SKILL_DIR}`.
+Copilot CLI and Codex show the skill's path when they load it. Replace `<plugin-root>` with the
+absolute path before you run a command; it is a placeholder, not a shell variable.
+
 ## Step 1 — refuse to overwrite
 
-If `.claude/agent-team.json` exists, show it and stop. Ask before changing a working config.
+If `.agent-team.json` exists, show it and do not write a new one. Tell the user that
+`/agent-team-update` re-checks which vendor CLIs are installed and adds, removes or moves members
+through validated commands, then stop.
+
+If only `.claude/agent-team.json` exists, the project predates 0.7. Show it, offer
+`git mv .claude/agent-team.json .agent-team.json`, point the user to `/agent-team-update` for
+changes, and stop.
 
 ## Step 2 — find what must never leave the repo
 
@@ -26,18 +38,20 @@ denylist; do not work around that.
 ## Step 3 — probe which agents are actually available
 
 ```bash
-for a in claude codex grok; do "${CLAUDE_PLUGIN_ROOT}/adapters/$a" probe >/dev/null 2>&1 \
-  && echo "$a: binary found" || echo "$a: unavailable"; done
+node "<plugin-root>/bin/agent-team.js" vendors
 ```
 
-This checks that the adapter's binary exists and starts cleanly — via `PATH`, or for codex and
-grok the `AGENT_TEAM_CODEX_BIN` / `AGENT_TEAM_GROK_BIN` override. For claude and grok that is all
-it checks. The codex probe also asks codex which account it would run as, and reports codex
-unavailable when it has no login or its stored login can no longer be refreshed. Report it to the
-user as exactly that: "binary found" means the binary was found, not that a run against it will
-succeed. There is no general authentication probe to add here — each vendor CLI signals a login
-failure differently, and the codex check passes when codex gives no clear answer — so say plainly
-that the first real `/delegate` run against a member is what actually proves its credentials.
+It runs the `probe` of every adapter the plugin ships, except the test adapter `mock` and the
+two that are not local CLIs (`claude-cloud`, `claude-session`), and prints "binary found" or
+"unavailable" for each. This checks that the adapter's binary exists and starts cleanly — via
+`PATH`, or for codex and grok the `AGENT_TEAM_CODEX_BIN` / `AGENT_TEAM_GROK_BIN` override. For
+claude and grok that is all it checks. The codex probe also asks codex which account it would run
+as, and reports codex unavailable when it has no login or its stored login can no longer be
+refreshed. Report it to the user as exactly that: "binary found" means the binary was found, not
+that a run against it will succeed. There is no general authentication probe to add here — each
+vendor CLI signals a login failure differently, and the codex check passes when codex gives no
+clear answer — so say plainly that the first real `/delegate` run against a member is what
+actually proves its credentials.
 
 Assign unavailable agents anyway if the user wants them — `on_unavailable` degrades to Claude with a
 warning, on Claude's default model unless the member sets `fallback` — but tell the user which
@@ -162,7 +176,7 @@ always run in `dontAsk` without the editing tools. If claude refuses any of a wo
 ## Step 5 — confirm it loads
 
 ```bash
-node -e "import('${CLAUDE_PLUGIN_ROOT}/src/config.js').then(m=>console.log(m.loadConfig(process.cwd())))"
+node -e "import('<plugin-root>/src/config.js').then(m=>console.log(m.loadConfig(process.cwd())))"
 ```
 
 Then add `.claude/workspaces/` to `.gitignore` if it is not already there. Workspaces are created

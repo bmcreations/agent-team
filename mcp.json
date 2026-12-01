@@ -1,0 +1,13 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "feedback": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/channel/feedback.js"],
+      "env": {
+        "AGENT_TEAM_FEEDBACK": "0"
+      }
+    }
+  }
+}

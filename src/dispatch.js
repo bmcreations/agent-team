@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { loadConfig, parseConfig, CONFIG_RELPATH, CLOUD_AGENT } from './config.js';
+import { loadConfig, parseConfig, findConfig, CONFIG_RELPATH, CLOUD_AGENT } from './config.js';
 import { cloudTarget, deniedInCloud, localRepoKey, parseGithubRepo, remoteTeamSource } from './cloud.js';
 import { resolveMember } from './resolve.js';
 import { createWorkspace, pruneWorkspace, runLogPath, mainCheckoutRoot } from './workspace.js';
@@ -157,10 +157,10 @@ export function teamRoot(projectRoot, team) {
   const expanded = team === '~' || team.startsWith('~/') ? join(homedir(), team.slice(1)) : team;
   if (isAbsolute(expanded)) return expanded;
   const local = resolve(projectRoot, expanded);
-  if (existsSync(join(local, CONFIG_RELPATH))) return local;
+  if (findConfig(local)) return local;
   const main = mainCheckoutRoot(projectRoot);
   const fromMain = main ? resolve(main, expanded) : null;
-  return fromMain && existsSync(join(fromMain, CONFIG_RELPATH)) ? fromMain : local;
+  return fromMain && findConfig(fromMain) ? fromMain : local;
 }
 
 // What identifies a project in the cycle check: its real path, and the GitHub repository it
@@ -199,7 +199,7 @@ async function runTeam(ctx, spec) {
   if (repo) return runCloudTeam(ctx, spec, repo);
   const started = Date.now();
   const root = teamRoot(projectRoot, spec.team);
-  if (!existsSync(join(root, CONFIG_RELPATH))) {
+  if (!findConfig(root)) {
     throw new Error(`member "${member}": no agent-team config for team "${spec.team}" at ${join(root, CONFIG_RELPATH)}`);
   }
   const keys = teamKeys(root);
@@ -230,7 +230,7 @@ async function runCloudTeam(ctx, spec, repo) {
   const started = Date.now();
   refuseCycle(member, spec.team, [repo.key], teams);
   const source = remoteTeamSource(repo, spec.ref ?? null);
-  const remote = parseConfig(source.raw, `${repo.url}@${source.ref}:${CONFIG_RELPATH}`);
+  const remote = parseConfig(source.raw, `${repo.url}@${source.ref}:${source.configPath ?? CONFIG_RELPATH}`);
   const entry = teamEntry(remote, spec.member, repo.url, member);
   const entrySpec = remote.members[entry];
   if (entrySpec.team) {

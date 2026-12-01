@@ -1,8 +1,12 @@
 # Configuration
 
-agent-team reads one file per project: `.claude/agent-team.json`. `/agent-team-init` writes a
+agent-team reads one file per project: `.agent-team.json`. `/agent-team-init` writes a
 starter version. `src/config.js` validates it every time a member is dispatched and refuses the
 whole file on the first error, naming the member and field.
+
+Projects set up before 0.7 have the config at `.claude/agent-team.json`. That path is still read
+when `.agent-team.json` is absent, for local projects and for teams named by GitHub repository.
+Having both is an error, so move the file with `git mv .claude/agent-team.json .agent-team.json`.
 
 ```json
 {
@@ -27,6 +31,39 @@ whole file on the first error, naming the member and field.
   "defaults": { "on_unavailable": "claude", "max_depth": 1, "max_delegations": 12 }
 }
 ```
+
+## Changing members after init
+
+`/agent-team-init` stops if a config exists. Run `/agent-team-update` instead: it shows which
+vendor CLIs start and which members won't run as configured, then applies the changes you agree
+to. It runs these commands, which also work from a shell, with `<plugin-root>` being the plugin install directory listed in the README for your host:
+
+```bash
+node "<plugin-root>/bin/agent-team.js" vendors [--json]
+node "<plugin-root>/bin/agent-team.js" member add security --agent codex --reports-to orchestrator \
+  --isolation read-only --deliverable review --charter "Review each diff for security issues."
+node "<plugin-root>/bin/agent-team.js" member set reviewer --agent grok --unset model
+node "<plugin-root>/bin/agent-team.js" member remove security
+```
+
+`vendors` runs the `probe` of every adapter in `adapters/` except `mock`. "binary found" means
+the CLI starts, not that it is logged in. `claude-cloud` and `claude-session` are probed only
+when a member uses them. For each member whose agent fails its probe, `vendors` prints what
+dispatch will do: run it on `defaults.on_unavailable`, or refuse it. It also lists members that
+end up on the same agent as a member in their [`distinct_from`](#distinct_from), and so are
+refused in a dispatch where that member ran first.
+
+`member` edits one entry under `members`. Field flags are the member keys with `-` for `_`
+(`--reports-to`, `--output-path`). `--allowed-tools` and `--distinct-from` take one entry per
+flag, and `set` replaces the whole list. `set --unset <field>` deletes a field. `remove` refuses
+while another member reports to that member or names it in `distinct_from`.
+
+Each write validates the whole result the way dispatch loads it, including keys from extensions
+loaded through `AGENT_TEAM_EXTENSIONS`. If validation fails, the command prints the error, exits 1
+and leaves the file byte-for-byte unchanged. A write goes to the file dispatch reads, including
+the pre-0.7 path, and rewrites it as 2-space JSON. No command edits `deny_paths`, `defaults` or
+`cloud_allow_denied`, or the `team`, `ref` and `member` keys of a member that points at
+[another team](#other-teams).
 
 ## `members`
 
@@ -209,7 +246,7 @@ to it dispatches that project's entry member, with the task the manager wrote:
 | `reports_to` | no | As for any member. |
 | `charter`, `title` | no | Shown to this member's manager. The manager's brief lists each report's charter and says which reports are other teams. |
 
-Everything about how the other team runs comes from its own `.claude/agent-team.json`: its
+Everything about how the other team runs comes from its own `.agent-team.json`: its
 members, its `deny_paths`, and its `max_depth`. Fields such as `agent` or `isolation` on a
 `team` member are refused. A `team` member cannot have reports of its own; add them to the
 other team instead. `distinct_from` cannot name a `team` member, since it compares agents and

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadConfig, CONFIG_RELPATH } from '../src/config.js';
+import { loadConfig, findConfig, CONFIG_RELPATH, LEGACY_CONFIG_RELPATH } from '../src/config.js';
 
 function project(config) {
   const root = mkdtempSync(join(tmpdir(), 'at-cfg-'));
@@ -24,6 +24,20 @@ const OK = {
 test('a missing config names the init skill', () => {
   const root = mkdtempSync(join(tmpdir(), 'at-cfg-'));
   assert.throws(() => loadConfig(root), /agent-team-init/);
+});
+
+test('a config under .claude/ from before 0.7 still loads', () => {
+  const root = mkdtempSync(join(tmpdir(), 'at-cfg-'));
+  mkdirSync(join(root, '.claude'), { recursive: true });
+  writeFileSync(join(root, LEGACY_CONFIG_RELPATH), JSON.stringify(OK));
+  assert.equal(findConfig(root), join(root, LEGACY_CONFIG_RELPATH));
+  assert.deepEqual(Object.keys(loadConfig(root).members).sort(), ['coo', 'eng-lead', 'implementer']);
+});
+
+test('a config at both paths is refused rather than one silently winning', () => {
+  const root = project(OK);
+  writeFileSync(join(root, LEGACY_CONFIG_RELPATH), JSON.stringify(OK));
+  assert.throws(() => loadConfig(root), /both .* exist — keep \.agent-team\.json/);
 });
 
 test('members is required', () => {

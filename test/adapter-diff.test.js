@@ -14,13 +14,14 @@ process.env.AGENT_TEAM_WORKSPACE_ROOT = mkdtempSync(join(tmpdir(), 'at-diff-wsro
 // modifies it, so all three adapters passed while `git diff HEAD` — which never shows an
 // untracked path — silently dropped every file a member CREATED. A new Kotlin source, a new
 // test file, a new migration: the run reports ok, the summary describes the work, and the
-// diff handed back to the manager is empty. These tests cover the create case for all three
-// real adapters, since the diff-capture block is duplicated in each.
+// diff handed back to the manager is empty. These tests cover the create case for every
+// vendor adapter, since the diff-capture block is duplicated in each.
 
 const ADAPTERS = [
   { agent: 'claude', binName: 'claude', binEnv: null },
   { agent: 'codex', binName: 'codex', binEnv: 'AGENT_TEAM_CODEX_BIN' },
-  { agent: 'grok', binName: 'grok', binEnv: 'AGENT_TEAM_GROK_BIN' }
+  { agent: 'grok', binName: 'grok', binEnv: 'AGENT_TEAM_GROK_BIN' },
+  { agent: 'copilot', binName: 'copilot', binEnv: 'AGENT_TEAM_COPILOT_BIN' }
 ];
 
 function initGitFixtureRepo(dir) {
@@ -33,10 +34,11 @@ function initGitFixtureRepo(dir) {
   execFileSync('git', ['commit', '-q', '-m', 'init'], { cwd: dir });
 }
 
-// One stub source serves all three adapters: it creates an untracked file in the cwd it was
+// One stub source serves every vendor adapter: it creates an untracked file in the cwd it was
 // spawned in (every adapter spawns its vendor binary with cwd: brief.cwd), then emits an
-// envelope carrying both claude's `.result` and grok's `.text`, and writes codex's
-// -o/--output-last-message file when that flag is present.
+// envelope carrying both claude's `.result` and grok's `.text` (copilot takes the whole line
+// as its plain-text answer), and writes codex's -o/--output-last-message file when that flag
+// is present.
 function createStub(binName, { commit = false } = {}) {
   const stubDir = mkdtempSync(join(tmpdir(), `agent-team-${binName}-diffstub-`));
   const stubPath = join(stubDir, binName);

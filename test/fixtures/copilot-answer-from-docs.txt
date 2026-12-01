@@ -1,0 +1,4 @@
+The retry loop in `src/fetch.js` never stores the increased delay, so every retry waits as long as the first.
+
+- `src/fetch.js:42` computes `delay * 2` and discards it.
+- No test covers more than one retry.

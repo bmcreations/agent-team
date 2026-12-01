@@ -62,7 +62,7 @@ const LINE_SUFFIX = '(?::\\d+(?::\\d+)?)?';
 // not replace: a member called "claude" would otherwise turn every "claude" into <member>.
 const KEEP_WORDS = new Set([
   'agent-team', 'agent', 'team', 'teams', 'member', 'members', 'plugin', 'skill', 'skills',
-  'claude', 'codex', 'grok', 'mock', 'cloud', 'session', 'dispatch', 'delegate', 'report',
+  'claude', 'codex', 'copilot', 'grok', 'mock', 'cloud', 'session', 'dispatch', 'delegate', 'report',
   'issues', 'config', 'workspace', 'node', 'git', 'main', 'master', 'src', 'test', 'tests',
   'docs', 'app', 'apps', 'ios', 'android', 'web', 'api', 'cli', 'lib', 'libs', 'core',
   'server', 'client', 'mobile', 'tool', 'tools', 'explorer', 'reviewer', 'worker', 'lead',
@@ -76,8 +76,8 @@ let ownFilesCache = null;
 // report may name them ("bin/agent-team.js:142"), and they are what a fix would touch.
 export function ownFiles(root = PLUGIN_ROOT) {
   if (ownFilesCache && ownFilesCache.root === root) return ownFilesCache;
-  const paths = new Set(['.claude/agent-team.json', 'agent-team.json', 'issues.jsonl', 'runs.jsonl']);
-  const names = new Set(['agent-team.json', 'issues.jsonl', 'runs.jsonl']);
+  const paths = new Set(['.agent-team.json', '.claude/agent-team.json', 'agent-team.json', 'issues.jsonl', 'runs.jsonl']);
+  const names = new Set(['.agent-team.json', 'agent-team.json', 'issues.jsonl', 'runs.jsonl']);
   const walk = (dir, depth) => {
     let entries;
     try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }

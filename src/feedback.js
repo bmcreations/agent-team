@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { cacheRoot } from './workspace.js';
-import { CONFIG_RELPATH } from './config.js';
+import { CONFIG_RELPATH, findConfig } from './config.js';
 import { version as pluginVersion } from './version.js';
 import { HARNESS_KINDS, ISSUES_VERSION, KIND_NAME, appendLines, issuesPath, readIssues } from './issues.js';
 import { PLUGIN_ROOT, redact, redactionContext } from './redact.js';
@@ -44,9 +44,9 @@ const execFileAsync = promisify(execFile);
 // defaults.feedback and the member names are needed here.
 function rawConfig(projectRoot) {
   if (!projectRoot) return { config: null };
-  const path = join(projectRoot, CONFIG_RELPATH);
-  if (!existsSync(path)) return { config: null };
   try {
+    const path = findConfig(projectRoot);
+    if (!path) return { config: null };
     const config = JSON.parse(readFileSync(path, 'utf8'));
     return { config: config && typeof config === 'object' ? config : null };
   } catch (err) {

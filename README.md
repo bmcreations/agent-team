@@ -21,29 +21,54 @@ is refused rather than defaulted.
 
 ## Requirements
 
-- Claude Code, to load the plugin and run `/agent-team-init` and `/delegate`.
+- Claude Code, GitHub Copilot CLI, or Codex, to load the plugin and run its
+  `agent-team-init` and `delegate` skills.
 - Node 22 or later.
 - git, which builds every member's workspace.
-- The CLI for each vendor you route a member to: `claude`, `codex`, or `grok`.
+- The CLI for each vendor you route a member to: `claude`, `codex`, `copilot`, or `grok`.
 
 ## Install
 
-agent-team is a Claude Code plugin served from its own marketplace in this repository:
+agent-team is a plugin served from its own marketplace in this repository. Add the
+marketplace and install the plugin in the host you use.
+
+Claude Code:
 
 ```
 /plugin marketplace add bmcreations/agent-team
 /plugin install agent-team@agent-team
 ```
 
-The plugin runs from Claude Code's plugin cache, not from a checkout. There is no npm
-package and no `agent-team` command on `PATH`.
+GitHub Copilot CLI:
+
+```
+copilot plugin marketplace add bmcreations/agent-team
+copilot plugin install agent-team@agent-team
+```
+
+Codex:
+
+```
+codex plugin marketplace add bmcreations/agent-team
+codex plugin add agent-team@agent-team
+```
+
+The plugin runs from the host's plugin directory, not from a checkout:
+
+| Host | Plugin directory |
+|---|---|
+| Claude Code | `~/.claude/plugins/cache/agent-team/agent-team/<version>/` |
+| Copilot CLI | `~/.copilot/installed-plugins/agent-team/agent-team/` |
+| Codex | `~/.codex/plugins/cache/agent-team/agent-team/<version>/` |
+
+There is no npm package and no `agent-team` command on `PATH`.
 
 ## Quick start
 
 In the project you want a team for:
 
 1. Run `/agent-team-init`. It searches the repository for credential-shaped paths, probes
-   which vendor CLIs are installed, and writes `.claude/agent-team.json` with an
+   which vendor CLIs are installed, and writes `.agent-team.json` with an
    orchestrator and four reports.
 2. Read the `deny_paths` it wrote. Anything missing from that list can be sent to a third
    party.
@@ -68,13 +93,15 @@ orchestrator  claude-opus-5-5    ok       15m00s     18  $1.84        2
 total 15m00s  $3.93  advisor calls 4
 ```
 
-`/delegation` prints straight into the transcript without a model turn. `/agent-team:report`
-prints the same table through a skill, for surfaces that do not load plugin hooks modules.
+`/delegation` prints straight into the transcript without a model turn. It is a Claude Code
+hooks module, so Copilot CLI, Codex, and other surfaces that do not load hooks modules
+don't have it. The `report` skill (`/agent-team:report` in Claude Code) prints the same table
+in every host.
 
-To see the reporting tree for a config:
+To see the reporting tree for a config, with the plugin directory from [Install](#install):
 
 ```bash
-node ~/.claude/plugins/cache/agent-team/agent-team/<version>/bin/agent-team.js org
+node <plugin directory>/bin/agent-team.js org
 ```
 
 ## Harness feedback
@@ -88,6 +115,10 @@ Nothing is sent before agent-team has printed a one-time notice. Turn it off wit
 `AGENT_TEAM_FEEDBACK=0` or `"defaults": {"feedback": false}`. The
 [rules](docs/harness-issues.md#sending-reports-upstream) list what is sent and what the
 redactor replaces.
+
+In Copilot CLI and Codex, sending is always off. Those hosts start the feedback server from
+the portable `mcp.json`, which has no way to pass your `AGENT_TEAM_*` variables through, so
+the server could not see an opt-out. Reports there still go to the local log.
 
 ## Documentation
 
@@ -106,14 +137,16 @@ redactor replaces.
 
 ## Adapter status
 
-The runtime ships four adapters: claude, codex, grok, and mock. Two more are opt-in:
+The runtime ships five adapters: claude, codex, grok, copilot, and mock. Two more are opt-in:
 `claude-cloud` runs a member as a Managed Agents session, and the experimental `claude-session`
 hands a task to a Claude Code session already running on this machine
 ([Live session members](docs/configuration.md#live-session-members-experimental)). Each is checked against a
 conformance suite, but the suite accepts a graceful failure as conformant, so passing it
 proves the adapter honours the contract rather than that it works end to end. Codex has been
 exercised against a run that reached the model; grok has not, so its success-response parser
-is still unverified against a real payload.
+is still unverified against a real payload. Copilot has never been run at all: every flag in its
+adapter comes from GitHub's documentation, and its tests drive a fake built from those pages, not
+from a captured run.
 
 Two things to know about grok before routing a member to it. Its `--sandbox read-only`
 profile is what backs `isolation: read-only`, and it refuses to start when it cannot resolve
@@ -122,8 +155,18 @@ symlink. That is a failure closed, not open: the member's run fails rather than 
 unprotected. And its prompt must be passed with `-p`; a bare positional argument opens the
 interactive interface instead and dies outside a terminal with an error naming neither cause.
 
-The codex and grok adapters resolve their CLI from `PATH`, with `AGENT_TEAM_CODEX_BIN` and
-`AGENT_TEAM_GROK_BIN` as overrides. That override is not decoration — neither Codex nor Grok
+Copilot has no read-only sandbox, so `isolation: read-only` rests on copilot's own permission
+rules: the member sees only the read and search tools, and the write, shell, URL and memory
+permission kinds are denied, which GitHub's docs say beats every allow rule and saved approval.
+That is enforced inside copilot, not by the kernel as grok's sandbox is, and it leaves read-only
+copilot members without a shell, so they cannot run tests or `git log`. The adapter also
+removes the environment variables that would widen those rules, such as `COPILOT_ALLOW_ALL`,
+before it starts copilot. How copilot handles
+SIGTERM, a missing sign-in, or an error in a `-p` run is not documented;
+[Adapters](docs/adapters.md#copilot) lists what the adapter assumes in each case.
+
+The codex, grok and copilot adapters resolve their CLI from `PATH`, with `AGENT_TEAM_CODEX_BIN`,
+`AGENT_TEAM_GROK_BIN` and `AGENT_TEAM_COPILOT_BIN` as overrides. That override is not decoration — neither Codex nor Grok
 necessarily installs onto a login shell's `PATH`, and Codex may expose its binary only from
 inside the app bundle. The claude adapter has no override and always runs `claude` from
 `PATH`.
@@ -135,5 +178,5 @@ npm test
 ```
 
 The suite uses `node --test` and needs git. It runs the vendor adapters against fake
-binaries; set `AGENT_TEAM_CONFORMANCE=codex,grok` to also require a successful run against
+binaries; set `AGENT_TEAM_CONFORMANCE=codex,copilot,grok` to also require a successful run against
 the real CLIs.

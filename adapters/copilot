@@ -1,0 +1,285 @@
+#!/usr/bin/env node
+import { readFileSync, mkdtempSync, writeFileSync, existsSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { answerOutcome } from '../src/delegation.js';
+import { gitDiff as readDiff } from '../src/diffbase.js';
+
+// GitHub Copilot CLI (`npm install -g @github/copilot`). NOT EXERCISED AGAINST A REAL RUN:
+// every flag below comes from GitHub's documentation, read 2026-12-01, and none of it has been
+// checked against a copilot binary. Sources, cited by page and the line they were read from:
+//
+//   [cmd]   https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference
+//   [prog]  https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-programmatic-reference
+//   [tools] https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/allowing-tools
+//   [sbx]   https://docs.github.com/en/copilot/how-tos/cloud-and-local-sandboxes/using-local-sandboxing
+//   [sbxc]  https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/understanding-local-sandboxing
+//
+// Where the docs are silent this file says so at the point it matters, rather than guessing.
+
+// PATH is the contract. The override is for a non-PATH install, as for codex and grok.
+const BIN = process.env.AGENT_TEAM_COPILOT_BIN || 'copilot';
+
+// How much diff text to keep verbatim in the report — same contract as adapters/claude.
+const DIFF_KEEP_CHARS = 200_000;
+const DIFF_MAX_BUFFER = 20_000_000;
+
+// [cmd] Tool availability values: `view` reads files, `glob` finds them, `grep` (or `rg`)
+// searches them. Everything else — bash/powershell, create, edit, apply_patch, task, skill,
+// web_fetch, ask_user — is left out of a read-only run.
+const READ_ONLY_TOOLS = 'view,glob,grep,rg';
+
+// [cmd] Tool permission patterns: `write` is file creation or modification, `shell` is any
+// shell command, `url` is URL access through web_fetch or a shell command, `memory` stores
+// facts in Copilot Memory. [tools] "Deny rules always take precedence over allow rules, even
+// when `--allow-all` is set or a matching approval has been saved in permissions-config.json."
+const READ_ONLY_DENY = 'write,shell,url,memory';
+
+// [cmd] "Environment variables" table: the variables that widen what a run may do. copilot
+// inherits the adapter's environment, so a user's shell profile could set any of these for
+// every member. Each is removed on both branches, so the flags `run` passes are the whole grant:
+//   COPILOT_ALLOW_ALL        "equivalent to `--allow-all`", and set to exactly `true` it also
+//                            trusts the working directory, "loading that directory's skills,
+//                            plugins, MCP servers, and hooks (including hooks that run shell
+//                            commands)". Without it, [prog] `--trust-folder` is what loads them
+//                            in a `-p` run, and `run` never passes that.
+//   COPILOT_ASSISTED_APPROVAL turns on a safety review that can approve requests; as
+//                            `--assisted-approval` it "takes precedence over --allow-all-tools".
+//   GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS  loads project extensions in a `-p` run, "Disabled by
+//                            default to prevent running repository-controlled extension code".
+//   GITHUB_COPILOT_PROMPT_MODE_REPO_HOOKS  loads repository hooks in a `-p` run.
+//   GITHUB_COPILOT_PROMPT_MODE_WORKSPACE_MCP  loads workspace MCP sources in a `-p` run,
+//                            "Disabled by default to prevent starting repository-controlled MCP
+//                            servers".
+// A repository's hooks, extensions and MCP servers are code the member's repo controls, and a
+// read-only member's deny rules are not documented to cover them.
+const STRIPPED_ENV = [
+  'COPILOT_ALLOW_ALL',
+  'COPILOT_ASSISTED_APPROVAL',
+  'GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS',
+  'GITHUB_COPILOT_PROMPT_MODE_REPO_HOOKS',
+  'GITHUB_COPILOT_PROMPT_MODE_WORKSPACE_MCP'
+];
+
+const sub = process.argv[2];
+
+function lastLine(text) {
+  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+  return lines.length ? lines[lines.length - 1].slice(0, 500) : '';
+}
+
+if (sub === 'probe') {
+  // [cmd] `-v, --version`: "Show version information." The output's shape is not documented,
+  // so only the exit code is read. AWS's Copilot CLI (for ECS) also installs as `copilot` and
+  // answers `--version` with "copilot version: v1.x"
+  // (https://docs.aws.amazon.com/AmazonECS/latest/developerguide/copilot-install.html,
+  // https://learn.arm.com/install-guides/aws-copilot). A probe that passes on that binary
+  // would fail at `run`, not here. GitHub's output shape is not documented, so it is not
+  // matched against AWS's.
+  const r = spawnSync(BIN, ['--version'], { stdio: 'pipe' });
+  if (r.status !== 0) {
+    const why = r.error?.code === 'ENOENT' ? 'not on PATH' : `--version exited ${r.status ?? r.signal}`;
+    process.stderr.write(`copilot ${why} (set AGENT_TEAM_COPILOT_BIN to override)\n`);
+    process.exit(1);
+  }
+  process.stdout.write(r.stdout.toString().trim() + '\n', () => process.exit(0));
+} else if (sub === 'capabilities') {
+  // structured_output is false: the answer is read as plain text from `-s`, not parsed from a
+  // JSON envelope (see the output note in `run`).
+  process.stdout.write(JSON.stringify({
+    write: true, workspace: true, structured_output: false, tool_dialect: 'copilot'
+  }) + '\n', () => process.exit(0));
+} else if (sub === 'run') {
+  const brief = JSON.parse(readFileSync(0, 'utf8'));
+  const logDir = mkdtempSync(join(tmpdir(), 'agent-team-copilot-'));
+  const logPath = join(logDir, 'session.log');
+
+  if (!existsSync(brief.cwd)) {
+    // Same ENOENT disambiguation as the other vendor adapters: a missing workspace must not be
+    // reported as a missing binary.
+    writeFileSync(logPath, '');
+    process.stdout.write(JSON.stringify({
+      status: 'failed', summary: `cwd does not exist: ${brief.cwd}`, log_path: logPath
+    }) + '\n', () => process.exit(0));
+  } else {
+    const args = [
+      // [prog] `-p PROMPT`: runs non-interactively and exits, "with a nonzero status if the run
+      // is interrupted or the model returns a completely empty final response". Two documented
+      // prompt features the brief can trip: a prompt that starts with `/` runs as a slash
+      // command ([prog] example `copilot -p '/review ...'`), and `@path` attaches a file. The
+      // dialect text dispatch puts first keeps a brief from starting with `/`.
+      '-p', brief.task,
+      // [cmd] `-s, --silent`: "Output only the agent response (without usage statistics),
+      // useful for scripting with -p." The answer is that stdout. `--output-format=json` would
+      // give JSONL, but the record shape is documented only for `copilot workflow run`, not for
+      // `-p`; parsing it would mean inventing the schema.
+      '-s',
+      // [cmd] `-C DIRECTORY`: "Change working directory before doing anything else." The spawn
+      // below also sets cwd; this names the workspace to copilot itself.
+      '-C', brief.cwd,
+      // [cmd] `--no-ask-user`: disables the ask_user tool, so the agent never waits on a
+      // question nobody in a dispatched run can answer.
+      '--no-ask-user',
+      '--no-color',
+      // [cmd] `--no-auto-update`: stops a newer cached version from running instead of the
+      // installed one, so the CLI that runs is the one `probe` saw.
+      '--no-auto-update',
+      // [cmd] Built-in MCP servers: `github-mcp-server` starts by default whenever copilot is
+      // signed in, and its default tool set includes `label_write`, a write to the GitHub
+      // repository itself rather than the workspace. `--disable-builtin-mcps` turns it off for
+      // this run. MCP servers the user configured themselves are not touched.
+      '--disable-builtin-mcps',
+      // [cmd] `--disable-builtin-mcps` "does not disable `computer-use`", the plugin that drives
+      // desktop applications. It is off by default, but `/computer on` saves the preference, and
+      // with it on a workspace member's `--allow-all-tools` would reach past the workspace to
+      // the user's desktop. [cmd] names this flag to turn it off for one run.
+      '--disable-mcp-server=computer-use'
+    ];
+    // [prog] example: `copilot -p "..." -s --model claude-haiku-4.5`.
+    if (brief.model) args.push('--model', brief.model);
+    // [cmd] `--effort=LEVEL`: low, medium, high, xhigh or max. Only the `=` form is documented.
+    // A level the model does not support is rejected by copilot, not here.
+    if (brief.effort) args.push(`--effort=${brief.effort}`);
+
+    if (brief.read_only) {
+      // Copilot has no read-only sandbox: `--sandbox` grants the working directory read/write
+      // ([sbx], "Include working directory" is on by default). [sbxc]: shell commands, built-in
+      // searches and local MCP servers run inside the OS sandbox; the built-in file tools check
+      // the same policy in software only; remote MCP servers are not constrained by it.
+      // So read-only is enforced by copilot's own permission layer, three ways at once:
+      //
+      //   1. `--available-tools` leaves the model only view, glob and grep. [tools]: "If a tool
+      //      is not in the available set, the AI model won't be able to use it at all, even if
+      //      you specify it with the --allow-tool option."
+      //   2. `--deny-tool` denies the write, shell, url and memory kinds, which beats every
+      //      allow rule and every saved approval (quoted at READ_ONLY_DENY).
+      //   3. Only `read` is pre-approved. No `--allow-all-tools`: [prog] "In a non-interactive
+      //      run ... Without any permission options, requests that need approval are denied",
+      //      so a tool that slipped past (1) and (2) is refused, not run.
+      //
+      // Shell is denied outright, so a read-only copilot member cannot run tests or `git log`.
+      // This is an application-level rule inside copilot, not a kernel sandbox like grok's.
+      // Whether `--available-tools` also hides tools from MCP servers the user configured is
+      // not documented; (3) is what covers them if it does not. (3) also depends on STRIPPED_ENV:
+      // an inherited COPILOT_ALLOW_ALL would be a blanket grant. No flag turns off every
+      // user-configured MCP server ([cmd] has only `--disable-mcp-server=NAME`), so (3) is
+      // the only layer over them.
+      args.push(
+        `--available-tools=${READ_ONLY_TOOLS}`,
+        '--allow-tool=read',
+        `--deny-tool=${READ_ONLY_DENY}`
+      );
+    } else {
+      // [cmd] `--allow-all-tools`: blanket tool permission without per-request approval;
+      // "Deny rules and enterprise restrictions still apply". Not `--allow-all`, which also
+      // turns off path and URL checks. Without an allow flag a `-p` run is denied every write
+      // and shell command ([prog]) and could not do the work.
+      //
+      // [cmd] `--sandbox`: the OS-level shell sandbox for this session ([sbx] shows
+      // `copilot --sandbox -p "PROMPT"`). Set explicitly, like codex's and grok's sandbox,
+      // rather than inheriting the user's saved setting. Not documented: what `-p` does when
+      // the sandbox cannot start (for example Linux without its prerequisites), and whether
+      // `--allow-all-tools` approves a "run outside the sandbox" retry, which [sbx] says is
+      // enabled by default.
+      //
+      // `url` is denied for the same reason grok runs with --disable-web-search: the filtered
+      // clone controls what repository content reaches a third party, and a fetched URL can
+      // carry a snippet of it out.
+      args.push('--allow-all-tools', '--sandbox', '--deny-tool=url');
+    }
+
+    // The dispatcher SIGKILLs this process group when timeout_s runs out, and its timer starts
+    // first. Stopping copilot a few seconds sooner, as adapters/claude does, leaves time to
+    // answer with a timeout of our own instead of the dispatcher's bare one.
+    const budgetMs = (brief.timeout_s ?? 900) * 1000;
+    const timeoutMs = budgetMs - Math.min(5000, Math.floor(budgetMs / 4));
+    const env = { ...process.env };
+    for (const name of STRIPPED_ENV) delete env[name];
+    const r = spawnSync(BIN, args, { cwd: brief.cwd, stdio: 'pipe', timeout: timeoutMs, env });
+
+    const stdout = (r.stdout ?? '').toString();
+    const stderr = (r.stderr ?? '').toString();
+    writeFileSync(logPath, stdout + stderr);
+
+    if (r.error?.code === 'ETIMEDOUT') {
+      // Checked before the exit code. How copilot answers SIGTERM in a `-p` run is not
+      // documented. [prog] documents exit 130 on SIGINT or SIGTERM for `copilot workflow run`
+      // only; if `-p` does the same, r.status is 130 here, not null, and checking the exit code
+      // first would report "exited 130" for what was a timeout. spawnSync's own timer is the
+      // only source of ETIMEDOUT; an outside kill sets a signal and no error.
+      process.stdout.write(JSON.stringify({
+        status: 'failed', summary: `copilot timed out after ${timeoutMs}ms`,
+        timed_out: true, log_path: logPath
+      }) + '\n', () => process.exit(0));
+    } else if (r.status === null) {
+      let summary;
+      if (r.error?.code === 'ENOENT') {
+        summary = 'copilot is not installed or not on PATH (or brief.cwd was removed after being checked)';
+      } else if (r.signal) {
+        summary = `copilot was terminated by signal ${r.signal}`;
+      } else {
+        summary = `copilot exited abnormally (signal: none, error: ${r.error?.code ?? 'unknown'})`;
+      }
+      process.stdout.write(JSON.stringify({ status: 'failed', summary, log_path: logPath }) + '\n',
+        () => process.exit(0));
+    } else if (r.status !== 0) {
+      // Where `-p` writes its errors is not documented. [prog] says a workflow run writes
+      // "errors and diagnostics" to stderr "including in silent mode", so stderr is read first,
+      // then stdout. How a missing or expired sign-in surfaces in `-p` is not documented either;
+      // the login page says only that `copilot login` defaults to a browser flow.
+      const detail = lastLine(stderr) || lastLine(stdout);
+      process.stdout.write(JSON.stringify({
+        status: 'failed',
+        summary: `copilot exited ${r.status}${detail ? `: ${detail}` : ''}`,
+        log_path: logPath
+      }) + '\n', () => process.exit(0));
+    } else {
+      // `-s` stdout is the agent's answer. [cmd] does not say whether the `--resume` hint that
+      // [prog] puts in the exit summary is also left out, nor whether markdown is rendered when
+      // stdout is not a terminal; both are assumed absent. Only trailing whitespace is trimmed,
+      // so a delegation answer reaches answerOutcome as the model wrote it.
+      const summary = stdout.replace(/\s+$/, '');
+
+      let diff = '';
+      let diffUnreadable = false;
+      try {
+        diff = readDiff(brief.cwd, join(logDir, 'diff-index'), { maxBuffer: DIFF_MAX_BUFFER });
+      } catch (e) {
+        if (e.code === 'ENOBUFS' || e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+          diffUnreadable = true;
+        }
+      }
+
+      let branch = null;
+      try { branch = execFileSync('git', ['-C', brief.cwd, 'branch', '--show-current'], { stdio: 'pipe' }).toString().trim(); }
+      catch { /* ignore */ }
+
+      const artifacts = {
+        branch,
+        diff: diff.slice(0, DIFF_KEEP_CHARS),
+        diff_truncated: diff.length > DIFF_KEEP_CHARS,
+        diff_full_length: diff.length,
+        diff_unreadable: diffUnreadable
+      };
+
+      // [prog] says an empty final response exits non-zero, so exit 0 with nothing on stdout
+      // means the answer went somewhere this adapter does not read. Reported, not passed off as
+      // an empty deliverable.
+      const outcome = summary === ''
+        ? { status: 'failed', summary: 'copilot exited 0 but printed no answer on stdout' }
+        : answerOutcome(summary, brief);
+
+      process.stdout.write(JSON.stringify({
+        ...outcome,
+        findings: [],
+        checked_sound: [],
+        artifacts,
+        log_path: logPath
+      }) + '\n', () => process.exit(0));
+    }
+  }
+} else {
+  process.stderr.write(`unknown subcommand: ${sub}\n`);
+  process.exit(2);
+}
