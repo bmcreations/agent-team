@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync, mkdtempSync, writeFileSync, existsSync } from 'node:fs';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { answerOutcome } from '../src/delegation.js';
 import { gitDiff as readDiff } from '../src/diffbase.js';
@@ -61,9 +61,87 @@ function artifacts(cwd, logDir) {
   };
 }
 
+// How long the probe waits for the app server's answer. dispatch gives the whole probe 30s.
+const ACCOUNT_TIMEOUT_MS = 10_000;
+
+// True when the ChatGPT access token codex stored has expired, so codex's next run has to
+// refresh it. codex keeps it in $CODEX_HOME/auth.json (default ~/.codex) as
+// `tokens.access_token`, a JWT. Anything unreadable counts as not expired.
+function storedTokenExpired(now = Date.now()) {
+  try {
+    const home = process.env.CODEX_HOME || join(homedir(), '.codex');
+    const auth = JSON.parse(readFileSync(join(home, 'auth.json'), 'utf8'));
+    const payload = JSON.parse(Buffer.from(auth.tokens.access_token.split('.')[1], 'base64url').toString());
+    return typeof payload.exp === 'number' && payload.exp * 1000 <= now;
+  } catch { return false; }
+}
+
+// Asks `codex app-server` (JSON-RPC over stdio) for the account it would run as. Resolves to the
+// `account/read` result, or null when there is no answer: app-server missing or erroring,
+// output that isn't JSON-RPC, or no answer within timeoutMs. app-server exits on stdin EOF
+// before it answers, so the request goes out only after `initialize` is answered, and the child
+// is killed once the answer arrives.
+function readAccount(timeoutMs, refreshToken) {
+  return new Promise((resolve) => {
+    let child;
+    try { child = spawn(BIN, ['app-server'], { stdio: ['pipe', 'pipe', 'ignore'] }); }
+    catch { resolve(null); return; }
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.kill('SIGKILL');
+      resolve(value);
+    };
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    const send = (message) => child.stdin.write(JSON.stringify(message) + '\n');
+    child.on('error', () => finish(null));
+    child.on('close', () => finish(null));
+    child.stdin.on('error', () => finish(null));
+    let buf = '';
+    child.stdout.on('data', (chunk) => {
+      buf += chunk;
+      let i;
+      while (!settled && (i = buf.indexOf('\n')) !== -1) {
+        const line = buf.slice(0, i);
+        buf = buf.slice(i + 1);
+        let message;
+        try { message = JSON.parse(line); } catch { continue; }
+        if (message.id === 1) {
+          if (message.error) return finish(null);
+          send({ method: 'initialized' });
+          send({ id: 2, method: 'account/read', params: { refreshToken } });
+        } else if (message.id === 2) {
+          return finish(message.error ? null : (message.result ?? null));
+        }
+      }
+    });
+    send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'agent-team-probe', version: '0' } } });
+  });
+}
+
 if (sub === 'probe') {
   const r = spawnSync(BIN, ['--version'], { stdio: 'pipe' });
   if (r.status !== 0) { process.stderr.write('codex not on PATH\n'); process.exit(1); }
+  // `--version` passes with an expired login, and on codex-cli 0.172.0 so does `codex login
+  // status`: it prints "Logged in using ChatGPT" after the refresh token has stopped working.
+  // The app server answers `account: null` with `requiresOpenaiAuth: true` both when logged out
+  // and when the stored login could not be refreshed. app-server is marked experimental, so only
+  // that exact answer fails the probe; anything else passes, as `--version` alone did. An API key
+  // in the environment doesn't show in that answer, so the check is skipped when one is set.
+  //
+  // 0.172.0 tries the refresh when the app server starts, but 0.154.0-alpha.6.2 does not and
+  // reports the dead login as a ChatGPT account unless asked to refresh. A refresh rotates the
+  // stored tokens, and codex processes sharing one login can fail on a token another one just
+  // rotated, so the probe asks for one only when the stored access token has already expired,
+  // which is when codex's next run would refresh it anyway.
+  const keyed = Boolean(process.env.CODEX_API_KEY || process.env.OPENAI_API_KEY);
+  const answer = keyed ? null : await readAccount(ACCOUNT_TIMEOUT_MS, storedTokenExpired());
+  if (answer && answer.requiresOpenaiAuth === true && answer.account === null) {
+    process.stderr.write('codex is not logged in, or its stored login could not be refreshed; run `codex login`\n');
+    process.exit(1);
+  }
   process.stdout.write(r.stdout.toString().trim() + '\n', () => process.exit(0));
 } else if (sub === 'capabilities') {
   process.stdout.write(JSON.stringify({
