@@ -7,15 +7,16 @@ import { answerOutcome } from '../src/delegation.js';
 import { gitDiff as readDiff } from '../src/diffbase.js';
 
 // Binary resolution: PATH is the contract ("codex" must resolve there for a normal install).
-// The env var is only an escape hatch for a non-PATH install — on this machine codex-cli
-// 0.154.0-alpha.6.2 lives at an internal path inside the Codex app's plugin directory
-// (.plugin-appserver/), which is an implementation detail of that specific build and would
-// break on upgrade (and on any other machine) if hardcoded here.
+// The env var is only an escape hatch for a non-PATH install. Don't point it at the binary
+// inside the Codex app's plugin directory (.plugin-appserver/): that build lags the CLI, and
+// codex-cli 0.154.0-alpha.6.2 there was rejected by the server for gpt-6.1-terra while the
+// 0.172.0 CLI on PATH worked.
 const BIN = process.env.AGENT_TEAM_CODEX_BIN || 'codex';
 
 const sub = process.argv[2];
 
-// Observed, verbatim, from `codex exec --help` on codex-cli 0.154.0-alpha.6.2:
+// Observed, verbatim, from `codex exec --help` on codex-cli 0.154.0-alpha.6.2; the same flags
+// are still listed on 0.172.0:
 //   exec                          "Run Codex non-interactively"
 //   -C, --cd <DIR>                working root
 //   --json                        "Print events to stdout as JSONL"
