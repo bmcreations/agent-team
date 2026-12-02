@@ -93,6 +93,33 @@ test('the text routes non-claude members to delegate_task and states the rules',
   assert.match(text, /`secrets\/\*\*`/);
 });
 
+test('a member on another provider gets the delegate_task call and a brief for its task', () => {
+  const text = rosterText(loadRoster(project(PROJECT), NO_USER_ROSTER));
+  assert.match(text, /- Call: `target` `\{"providerInstanceId":"codex","model":"gpt-5\.5","options":\{"reasoningEffort":"high"\}\}`, `isolation` `worktree`/);
+  const brief = text.match(/- Brief: (.*)/)[1];
+  assert.match(brief, /^You are implementer, a member of this project's agent team\. Writes code\. /);
+  assert.match(brief, /commit it on your worktree's branch/);
+  assert.match(brief, /`secrets\/\*\*`/);
+  assert.match(text, /put any uncommitted work it needs in the task/);
+});
+
+test('agy runs on T3\'s antigravity provider, and isolation maps to a worktree or the shared checkout', () => {
+  const text = rosterText(loadRoster(project({
+    members: {
+      researcher: { agent: 'agy', model: 'gemini-4-hydrogen', effort: 'medium', isolation: 'none', persona: 'Cite\nevery claim.' },
+      reviewer: { agent: 'codex', model: 'gpt-5.5', isolation: 'read-only' },
+      helper: { agent: 'grok', effort: 'high', isolation: 'workspace' }
+    },
+    deny_paths: ['.env']
+  }), NO_USER_ROSTER));
+  assert.match(text, /`\{"providerInstanceId":"antigravity","model":"gemini-4-hydrogen","options":\{"thought_level":"medium"\}\}`, `isolation` `shared`/);
+  assert.match(text, /work in the caller's checkout\. Do not edit files/);
+  assert.match(text, /Cite every claim\./);
+  assert.match(text, /`\{"providerInstanceId":"codex","model":"gpt-5\.5"\}`, `isolation` `worktree`\n/);
+  assert.match(text, /Do not edit files or commit\. .*Do not fix anything\./);
+  assert.match(text, /`\{"providerInstanceId":"grok"\}`, `isolation` `worktree`, effort `high` in that provider's effort option/);
+});
+
 test('a project member replaces a user member of the same name, and deny_paths add up', () => {
   const user = userRoster({
     members: {

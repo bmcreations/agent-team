@@ -81,6 +81,18 @@ const ISOLATION_TEXT = {
     'repository, edit files or run commands. Work from the paths and content the caller gives you.'
 };
 
+// A member run through T3's delegate_task gets a worktree or the caller's checkout, and keeps
+// every tool, so read-only and none are instructions here rather than missing tools.
+const DELEGATED_ISOLATION_TEXT = {
+  workspace: ISOLATION_TEXT.workspace,
+  'read-only': 'You work in a separate checkout of the last commit, so uncommitted changes in the ' +
+    'caller\'s checkout are not there. Do not edit files or commit. You can run commands such as tests.',
+  none: 'You work in the caller\'s checkout. Do not edit files or run commands that change them.'
+};
+
+const denyLine = (denyPaths) =>
+  `Never read, quote or copy files matching: ${denyPaths.map((p) => `\`${p}\``).join(', ')}.`;
+
 function memberPrompt(name, m, denyPaths) {
   const sections = [`You are ${m.title ?? name}, a member of this project's agent team.`];
   if (m.charter) sections.push(`# Your charter\n\n${m.charter}`);
@@ -89,8 +101,35 @@ function memberPrompt(name, m, denyPaths) {
   const deliver = [ISOLATION_TEXT[m.isolation], DELIVERABLE_TEXT[m.deliverable]];
   if (m.output_path) deliver.push(`The caller saves it to \`${m.output_path}\`.`);
   sections.push(`# What you hand back\n\n${deliver.filter(Boolean).join(' ')}`);
-  sections.push(`Never read, quote or copy files matching: ${denyPaths.map((p) => `\`${p}\``).join(', ')}.`);
+  sections.push(denyLine(denyPaths));
   return sections.join('\n\n');
+}
+
+// The same brief on one line, for the routing text to hand a delegate_task child, which sees
+// nothing but its task.
+function delegatedBrief(name, m, denyPaths) {
+  const parts = [`You are ${m.title ?? name}, a member of this project's agent team.`, m.charter, m.persona];
+  if (m.skill) parts.push(`Load the \`${m.skill}\` skill before you start.`);
+  parts.push(DELEGATED_ISOLATION_TEXT[m.isolation], DELIVERABLE_TEXT[m.deliverable]);
+  if (m.output_path) parts.push(`The caller saves it to \`${m.output_path}\`.`);
+  parts.push(denyLine(denyPaths));
+  return parts.filter(Boolean).join(' ').replace(/\s*\n\s*/g, ' ');
+}
+
+// T3 names a provider instance after its driver, which is not always the adapter's name.
+const T3_PROVIDER = { agy: 'antigravity' };
+// The delegate_task option that carries effort. T3 rejects an option a provider does not
+// have, so a provider missing here gets the effort as an instruction instead.
+const T3_EFFORT_OPTION = { codex: 'reasoningEffort', antigravity: 'thought_level' };
+const T3_ISOLATION = { workspace: 'worktree', 'read-only': 'worktree', none: 'shared' };
+
+function delegateCall(m) {
+  const target = { providerInstanceId: T3_PROVIDER[m.agent] ?? m.agent };
+  if (m.model) target.model = m.model;
+  const option = T3_EFFORT_OPTION[target.providerInstanceId];
+  if (m.effort && option) target.options = { [option]: m.effort };
+  const call = `\`target\` \`${JSON.stringify(target)}\`, \`isolation\` \`${T3_ISOLATION[m.isolation]}\``;
+  return m.effort && !option ? `${call}, effort \`${m.effort}\` in that provider's effort option` : call;
 }
 
 // Read-only maps to a worktree with the editing tools removed, the nearest match to the clone
@@ -158,9 +197,18 @@ export function rosterText({ members, deny_paths }) {
   }
   if (elsewhere.length > 0) {
     out.push('## Members on other providers',
-      'Run these with delegate_task on the named agent, with the model and effort shown. If that ' +
-      'provider or model is not available, say so instead of running the member somewhere else.',
-      elsewhere.map(([n, m]) => memberLine(n, m, [m.agent, m.model, m.effort, m.isolation])).join('\n'));
+      'Run these with delegate_task, passing the `target` and `isolation` shown. The child sees only ' +
+      'its task, so start the task with the member\'s brief, then the work. If ' +
+      'orchestrator_capabilities does not list that provider and model, or the run stops on a usage ' +
+      'limit or quota, say so instead of running the member somewhere else.' +
+      (elsewhere.some(([, m]) => T3_ISOLATION[m.isolation] === 'worktree')
+        ? ' A `worktree` member starts from the last commit, so put any uncommitted work it needs in the task.'
+        : ''),
+      elsewhere.map(([n, m]) => [
+        memberLine(n, m, [m.agent, m.model, m.effort, m.isolation]),
+        `  - Call: ${delegateCall(m)}`,
+        `  - Brief: ${delegatedBrief(n, m, deny_paths)}`
+      ].join('\n')).join('\n'));
   }
   if (unavailable.length > 0) {
     out.push('## Not available here',

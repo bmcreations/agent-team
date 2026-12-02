@@ -32,15 +32,15 @@ Either file alone is enough. The merged roster goes through the same validation 
 ## How members map
 
 A member whose `agent` is `claude` becomes a Claude Code subagent named after the member.
-Every other member appears only in the routing text, which tells the session to run it with
-T3's `delegate_task` on that agent, model and effort, and to say so rather than run it
-elsewhere if that provider is missing.
+Every other member appears only in the routing text, which gives the session the T3
+`delegate_task` call and a brief to start the task with (see
+[Members on other providers](#members-on-other-providers)).
 
 | Member field | Subagent (`--for claude`) | Routing text (`--for text`) |
 |---|---|---|
-| `model`, `effort` | `model`, `effort` | shown on the member's line |
+| `model`, `effort` | `model`, `effort` | shown on the member's line; the `delegate_task` target for other providers |
 | `title`, `charter` | `description`, and the prompt | shown on the member's line |
-| `persona`, `skill`, `deliverable`, `output_path` | the prompt | |
+| `persona`, `skill`, `deliverable`, `output_path` | the prompt | the brief, for other providers |
 | `isolation: "workspace"` | `isolation: "worktree"` | |
 | `isolation: "read-only"` | `isolation: "worktree"`, without Edit, Write and NotebookEdit | |
 | `isolation: "none"` | no worktree, without Edit, Write, NotebookEdit and Bash | a line on what it can read |
@@ -67,6 +67,34 @@ the session to put uncommitted work a member needs in its prompt.
 A member with `isolation: "none"` can read a file by its path and nothing more. Claude Code
 has no Glob or Grep tool, so it lists and searches through Bash, which this member does not
 have. Give a search member `read-only`.
+
+### Members on other providers
+
+Each member on another agent gets two lines under its entry in the routing text:
+
+- **Call**: the `target` and `isolation` to pass to `delegate_task`. The provider is T3's
+  instance name, which is the agent's name except that `agy` runs on `antigravity`. Effort goes
+  in the provider's own option: `reasoningEffort` on codex, `thought_level` on antigravity. T3
+  rejects an option a provider does not have, so for any other provider the effort is written
+  out for the session to place. `workspace` and `read-only` members get `worktree`; `none`
+  members get `shared`, the caller's checkout.
+- **Brief**: the member's charter, persona, skill, deliverable and `deny_paths` on one line. A
+  `delegate_task` child sees only its task, so the routing text tells the session to start the
+  task with it.
+
+```text
+- `red-team` (codex, gpt-6.2-astra, xhigh, read-only) — Red team: Reviews a change adversarially …
+  - Call: `target` `{"providerInstanceId":"codex","model":"gpt-6.2-astra","options":{"reasoningEffort":"xhigh"}}`, `isolation` `worktree`
+  - Brief: You are Red team, a member of this project's agent team. … Do not fix anything. …
+```
+
+T3 cannot remove a child's editing tools, so `read-only` and `none` are instructions in the
+brief. A `read-only` member's edits stay in its own worktree. A `none` member works in the
+caller's checkout, so nothing stops it from changing files there.
+
+If the provider is not listed, or the run stops on a usage limit or quota, the routing text
+tells the session to say so rather than run the member on another provider. `fallback` is not
+carried over.
 
 ### Not carried over
 
