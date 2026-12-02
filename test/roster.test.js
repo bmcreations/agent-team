@@ -66,6 +66,14 @@ test('a read-only member works in a worktree without the editing tools', () => {
   assert.match(reviewer.prompt, /`secrets\/\*\*`/);
 });
 
+test('a member in a worktree moves to the caller\'s commit before it starts', () => {
+  const { lead, reviewer, researcher } = claudeAgents(loadRoster(project(PROJECT), NO_USER_ROSTER));
+  for (const def of [lead, reviewer]) {
+    assert.match(def.prompt, /# Where you work\n\nYou work in .*Before anything else, run `git reset --keep <commit>` with the commit the caller names/);
+  }
+  assert.doesNotMatch(researcher.prompt, /reset --keep/);
+});
+
 test('an isolation "none" member cannot edit or run commands', () => {
   const { researcher } = claudeAgents(loadRoster(project(PROJECT), NO_USER_ROSTER));
   assert.equal(researcher.isolation, undefined);
@@ -77,7 +85,7 @@ test('an isolation "none" member cannot edit or run commands', () => {
 test('the text says what each isolation can see, only for isolations the roster uses', () => {
   const text = rosterText(loadRoster(project(PROJECT), NO_USER_ROSTER));
   assert.match(text, /isolation `none` cannot list or search files/);
-  assert.match(text, /does not see uncommitted or untracked files/);
+  assert.match(text, /put your commit \(`git rev-parse HEAD`\) in the prompt/);
   const workspaceOnly = { members: { lead: PROJECT.members.lead }, deny_paths: PROJECT.deny_paths };
   assert.doesNotMatch(rosterText(loadRoster(project(workspaceOnly), NO_USER_ROSTER)), /isolation `none`/);
   const noneOnly = { members: { researcher: PROJECT.members.researcher }, deny_paths: PROJECT.deny_paths };
@@ -99,6 +107,8 @@ test('a member on another provider gets the delegate_task call and a brief for i
   const brief = text.match(/- Brief: (.*)/)[1];
   assert.match(brief, /^You are implementer, a member of this project's agent team\. Writes code\. /);
   assert.match(brief, /commit it on your worktree's branch/);
+  // T3 cuts a delegate_task worktree from the caller's commit, so the child has nothing to move.
+  assert.doesNotMatch(brief, /reset --keep/);
   assert.match(brief, /`secrets\/\*\*`/);
   assert.match(text, /put any uncommitted work it needs in the task/);
 });

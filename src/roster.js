@@ -70,21 +70,29 @@ const DELIVERABLE_TEXT = {
   decision: 'Answer with the decision first, then the reasons and what would change it.'
 };
 
+// Claude Code cuts a subagent's worktree from the default branch unless worktree.baseRef is
+// "head", and a WorktreeCreate hook picks its own base, so the member moves to the caller's
+// commit itself. --keep refuses to discard uncommitted changes, should it run anywhere else.
+const MOVE_TO_COMMIT = 'Your worktree may start from the default branch rather than the caller\'s ' +
+  'commit. Before anything else, run `git reset --keep <commit>` with the commit the caller names, ' +
+  'and say in your answer which commit you worked from.';
+
 const ISOLATION_TEXT = {
-  workspace: 'You work in your own git worktree of the last commit.',
-  'read-only': 'You work in a throwaway git worktree of the last commit, so uncommitted changes in ' +
-    'the caller\'s checkout are not there. You cannot edit files. You can run commands, and ' +
-    'nothing they change reaches the caller\'s checkout.',
+  workspace: `You work in your own git worktree. ${MOVE_TO_COMMIT}`,
+  'read-only': `You work in a throwaway git worktree. ${MOVE_TO_COMMIT} The caller's uncommitted ` +
+    'changes are not there. You cannot edit files. You can run commands, and nothing they change ' +
+    'reaches the caller\'s checkout.',
   // Claude Code searches through Bash (there are no Glob or Grep tools), so without Bash a
   // member can only read a file whose path it already has.
   none: 'You can read a file when you know its path, but you cannot list or search the ' +
     'repository, edit files or run commands. Work from the paths and content the caller gives you.'
 };
 
-// A member run through T3's delegate_task gets a worktree or the caller's checkout, and keeps
-// every tool, so read-only and none are instructions here rather than missing tools.
+// A member run through T3's delegate_task gets a worktree of the caller's commit or the caller's
+// checkout, and keeps every tool, so read-only and none are instructions here rather than
+// missing tools.
 const DELEGATED_ISOLATION_TEXT = {
-  workspace: ISOLATION_TEXT.workspace,
+  workspace: 'You work in your own git worktree of the last commit.',
   'read-only': 'You work in a separate checkout of the last commit, so uncommitted changes in the ' +
     'caller\'s checkout are not there. Do not edit files or commit. You can run commands such as tests.',
   none: 'You work in the caller\'s checkout. Do not edit files or run commands that change them.'
@@ -98,7 +106,8 @@ function memberPrompt(name, m, denyPaths) {
   if (m.charter) sections.push(`# Your charter\n\n${m.charter}`);
   if (m.persona) sections.push(`# How you work\n\n${m.persona}`);
   if (m.skill) sections.push(`Load the \`${m.skill}\` skill before you start.`);
-  const deliver = [ISOLATION_TEXT[m.isolation], DELIVERABLE_TEXT[m.deliverable]];
+  sections.push(`# Where you work\n\n${ISOLATION_TEXT[m.isolation]}`);
+  const deliver = [DELIVERABLE_TEXT[m.deliverable]];
   if (m.output_path) deliver.push(`The caller saves it to \`${m.output_path}\`.`);
   sections.push(`# What you hand back\n\n${deliver.filter(Boolean).join(' ')}`);
   sections.push(denyLine(denyPaths));
@@ -187,8 +196,10 @@ export function rosterText({ members, deny_paths }) {
       'effort are part of the definition, and a `model` or `effort` on the call would replace ' +
       'them, so pass neither, even where other instructions say to set both on every Agent call.' +
       (claude.some(([, m]) => m.isolation === 'read-only' || m.isolation === 'workspace')
-        ? ' A `read-only` or `workspace` member starts in a new worktree of the last commit and does ' +
-          'not see uncommitted or untracked files, so put any uncommitted work it needs in the prompt.'
+        ? ' A `read-only` or `workspace` member works in a new worktree that may start from the ' +
+          'default branch rather than your commit, so put your commit (`git rev-parse HEAD`) in the ' +
+          'prompt. The worktree has none of your uncommitted or untracked files, so put any it needs ' +
+          'in the prompt as well.'
         : '') +
       (claude.some(([, m]) => m.isolation === 'none')
         ? ' A member with isolation `none` cannot list or search files, so give it the paths it needs.'

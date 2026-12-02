@@ -60,9 +60,15 @@ does not stop writes: a subagent without Write still wrote a file through Bash. 
 own `permissionMode: "dontAsk"` and a `Bash(git log:*)` entry in `tools` both failed to stop
 that write under a parent session that bypasses permissions.
 
-The worktree is cut from the last commit, so a read-only or workspace member does not see the
-caller's uncommitted or untracked files, as dispatch's clones did not. The routing text tells
-the session to put uncommitted work a member needs in its prompt.
+Claude Code cuts a subagent's worktree from the repository's default branch, not from the
+caller's commit, unless the `worktree.baseRef` setting is `"head"`
+([worktrees](https://code.claude.com/docs/en/worktrees)). A WorktreeCreate hook replaces that
+step and picks its own base. So the routing text tells the session to put its commit in the
+prompt. The member's prompt tells it to run `git reset --keep <commit>` before anything else and
+to name the commit it worked from. `--keep` stops rather than discard uncommitted changes.
+
+The worktree has none of the caller's uncommitted or untracked files, as dispatch's clones did
+not, so the routing text also tells the session to put any a member needs in its prompt.
 
 A member with `isolation: "none"` can read a file by its path and nothing more. Claude Code
 has no Glob or Grep tool, so it lists and searches through Bash, which this member does not
@@ -142,7 +148,9 @@ the wrapper and whose launch arguments name that file. Keep the default instance
 ```
 
 T3 reads a `--settings` launch argument (a file path, or inline JSON starting with `{`) and
-merges it beneath its own settings, so the hook reaches claude. Threads started on that
+merges it beneath its own settings, so the hook reaches claude. The same file can set
+`"worktree": {"baseRef": "head"}` to have Claude Code cut members' worktrees from the thread's
+commit, unless a WorktreeCreate hook creates them. Threads started on that
 instance load the roster for their worktree, and the hook runs again when T3 resumes a thread.
 A roster changed while a thread is open reaches it on the next start or resume, and the thread
 keeps the earlier text as well.
