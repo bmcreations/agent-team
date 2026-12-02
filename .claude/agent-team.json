@@ -17,12 +17,6 @@
       "charter": "Make one scoped change and run the narrowest check that proves it.",
       "isolation": "workspace", "deliverable": "diff"
     },
-    "researcher": {
-      "agent": "claude", "model": "sonnet", "effort": "medium", "advisor": "fable",
-      "reports_to": "orchestrator",
-      "charter": "Answer from outside sources, with a cited URL next to each claim.",
-      "isolation": "none", "deliverable": "document"
-    },
     "reviewer": {
       "agent": "codex", "reports_to": "orchestrator",
       "isolation": "read-only", "deliverable": "review",
