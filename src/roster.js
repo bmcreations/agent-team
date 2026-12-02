@@ -132,12 +132,13 @@ const T3_PROVIDER = { agy: 'antigravity' };
 const T3_EFFORT_OPTION = { codex: 'reasoningEffort', antigravity: 'thought_level' };
 const T3_ISOLATION = { workspace: 'worktree', 'read-only': 'worktree', none: 'shared' };
 
-function delegateCall(m) {
+function delegateCall(name, m) {
   const target = { providerInstanceId: T3_PROVIDER[m.agent] ?? m.agent };
   if (m.model) target.model = m.model;
   const option = T3_EFFORT_OPTION[target.providerInstanceId];
   if (m.effort && option) target.options = { [option]: m.effort };
-  const call = `\`target\` \`${JSON.stringify(target)}\`, \`isolation\` \`${T3_ISOLATION[m.isolation]}\``;
+  const call = `\`title\` \`${name}: <task>\`, \`target\` \`${JSON.stringify(target)}\`, ` +
+    `\`isolation\` \`${T3_ISOLATION[m.isolation]}\``;
   return m.effort && !option ? `${call}, effort \`${m.effort}\` in that provider's effort option` : call;
 }
 
@@ -194,7 +195,10 @@ export function rosterText({ members, deny_paths }) {
     out.push('## Claude members',
       'Run these with the Agent tool, `subagent_type` set to the member name. Their model and ' +
       'effort are part of the definition, and a `model` or `effort` on the call would replace ' +
-      'them, so pass neither, even where other instructions say to set both on every Agent call.' +
+      'them, so pass neither, even where other instructions say to set both on every Agent call. ' +
+      'The subagent is titled with the call\'s `description`, not its `subagent_type`, so start ' +
+      'the `description` with the member name, as in ' +
+      `\`${claude[0][0]}: <task>\`.` +
       (claude.some(([, m]) => m.isolation === 'read-only' || m.isolation === 'workspace')
         ? ' A `read-only` or `workspace` member works in a new worktree that may start from the ' +
           'default branch rather than your commit, so put your commit (`git rev-parse HEAD`) in the ' +
@@ -208,7 +212,8 @@ export function rosterText({ members, deny_paths }) {
   }
   if (elsewhere.length > 0) {
     out.push('## Members on other providers',
-      'Run these with delegate_task, passing the `target` and `isolation` shown. The child sees only ' +
+      'Run these with delegate_task, passing the `title`, `target` and `isolation` shown. T3 titles ' +
+      'the child\'s card with `title`, so start it with the member name. The child sees only ' +
       'its task, so start the task with the member\'s brief, then the work. If ' +
       'orchestrator_capabilities does not list that provider and model, or the run stops on a usage ' +
       'limit or quota, say so instead of running the member somewhere else.' +
@@ -217,7 +222,7 @@ export function rosterText({ members, deny_paths }) {
         : ''),
       elsewhere.map(([n, m]) => [
         memberLine(n, m, [m.agent, m.model, m.effort, m.isolation]),
-        `  - Call: ${delegateCall(m)}`,
+        `  - Call: ${delegateCall(n, m)}`,
         `  - Brief: ${delegatedBrief(n, m, deny_paths)}`
       ].join('\n')).join('\n'));
   }
