@@ -196,8 +196,8 @@ export function rosterText({ members, deny_paths }) {
       'Run these with the Agent tool, `subagent_type` set to the member name. Their model and ' +
       'effort are part of the definition, and a `model` or `effort` on the call would replace ' +
       'them, so pass neither, even where other instructions say to set both on every Agent call. ' +
-      'T3 titles the subagent\'s card with the call\'s `description` and does not show ' +
-      '`subagent_type`, so start the `description` with the member name, as in ' +
+      'The subagent is titled with the call\'s `description`, not its `subagent_type`, so start ' +
+      'the `description` with the member name, as in ' +
       `\`${claude[0][0]}: <task>\`.` +
       (claude.some(([, m]) => m.isolation === 'read-only' || m.isolation === 'workspace')
         ? ' A `read-only` or `workspace` member works in a new worktree that may start from the ' +
