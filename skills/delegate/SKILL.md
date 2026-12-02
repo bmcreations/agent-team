@@ -18,7 +18,13 @@ absolute path before you run a command; it is a placeholder, not a shell variabl
 
 ## Step 1 — check the project is configured
 
-Read `.agent-team.json`. If it is missing, stop and tell the user to run `/agent-team-init`.
+```bash
+node "<plugin-root>/bin/agent-team.js" org
+```
+
+This finds the config the way a run does: `.agent-team.json`, or `.claude/agent-team.json` in a
+project set up before 0.7. If it fails with `no agent-team config`, stop and tell the user to run
+`/agent-team-init`. Any other error is a broken config: show it to the user and stop.
 
 ## Step 2 — write the task as the whole job
 
