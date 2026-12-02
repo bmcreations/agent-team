@@ -1,0 +1,37 @@
+#!/bin/sh
+# Starts Claude Code with the agent-team roster for the current directory: "claude" members as
+# subagents (--agents) and routing text for every member (--append-system-prompt). Point a
+# harness's claude binary setting at this file, such as T3 Code's claudeAgent binaryPath.
+# Under the Agent SDK, as in T3, the SDK's own append replaces the routing text, so it comes
+# from a SessionStart hook running `agent-team roster --for hook` instead (docs/roster.md).
+#
+# If the roster cannot be read, claude starts without it and the reason goes to
+# $XDG_STATE_HOME/agent-team/claude-wrapper.log.
+#
+#   AGENT_TEAM_CLAUDE_BIN  the claude to run (default: claude on PATH)
+#   AGENT_TEAM_NODE        the node to run agent-team with (default: node on PATH)
+
+# A harness started from the Dock can have a PATH without Homebrew, or without ~/.local/bin
+# where Claude Code's own installer puts claude.
+PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin"
+real="${AGENT_TEAM_CLAUDE_BIN:-claude}"
+node="${AGENT_TEAM_NODE:-node}"
+log_dir="${XDG_STATE_HOME:-$HOME/.local/state}/agent-team"
+
+# Logs why the roster was skipped ($1), then runs claude with the harness's own arguments.
+skip() {
+  { mkdir -p "$log_dir" && printf '%s %s: %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$PWD" "$1" >> "$log_dir/claude-wrapper.log"; } 2>/dev/null
+  shift
+  exec "$real" "$@"
+}
+
+self=$(realpath "$0" 2>/dev/null) || self=$0
+cli="$(dirname "$self")/agent-team.js"
+
+# On failure agent-team prints its error to stdout as JSON; stderr only carries warnings.
+agents=$("$node" "$cli" roster --for claude 2>/dev/null) || skip "${agents:-could not run $node}" "$@"
+text=$("$node" "$cli" roster --for text 2>/dev/null) || skip "${text:-could not run $node}" "$@"
+
+[ -n "$text" ] && set -- --append-system-prompt "$text" "$@"
+[ "$agents" != "{}" ] && set -- --agents "$agents" "$@"
+exec "$real" "$@"

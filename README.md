@@ -1,5 +1,10 @@
 # agent-team
 
+> **Dispatch is deprecated.** Running members through agent-team's own adapters, workspaces
+> and run log still works, but new work goes into the [roster](docs/roster.md): the same
+> config, loaded into Claude Code or T3 as subagents and routing text, so the harness runs
+> the members.
+
 Delegate a task to a named team member and let a per-project config decide which agent
 CLI runs it — Codex, Grok, Antigravity, or Claude.
 
@@ -122,6 +127,8 @@ the server could not see an opt-out. Reports there still go to the local log.
 
 ## Documentation
 
+- [Roster](docs/roster.md): load the team into Claude Code or T3 as subagents and routing
+  text, the user-level roster, and what each member field maps to.
 - [Configuration](docs/configuration.md): every member field, `defaults`, and `deny_paths`
   rules.
 - [How it works](docs/how-it-works.md): workspaces, delegation, fallback, the result
