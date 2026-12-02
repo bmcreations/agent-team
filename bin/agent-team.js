@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { dispatch } from '../src/dispatch.js';
 import { loadConfig } from '../src/config.js';
 import { renderOrg } from '../src/org.js';
+import { loadRoster, claudeAgents, rosterText } from '../src/roster.js';
 import { allRuns, renderReport } from '../src/report.js';
 import { readIssues, renderIssues, recordIssues, harnessIssue } from '../src/issues.js';
 import { askSession, listChannels, pickSession, START_COMMAND } from '../src/channel.js';
@@ -52,6 +53,7 @@ const { values, positionals, tokens } = parseArgs({
     all: { type: 'boolean', default: false },
     json: { type: 'boolean', default: false },
     kind: { type: 'string' },
+    for: { type: 'string' },
     ...MEMBER_OPTIONS
   }, extensions)
 });
@@ -59,6 +61,7 @@ const { values, positionals, tokens } = parseArgs({
 const USAGE =
   'usage: agent-team --member <member> --task <text> [--project <dir>] [--timeout <sec>] [--expect-changes]\n' +
   '       agent-team org [--project <dir>]\n' +
+  '       agent-team roster --for claude|text [--project <dir>]\n' +
   '       agent-team report [--project <dir>] [--all] [--json]\n' +
   '       agent-team issues [--kind <kind>] [--json]\n' +
   '       agent-team feedback [--project <dir>] [--json]\n' +
@@ -91,6 +94,24 @@ if (positionals[0] === 'org') {
   try {
     const config = loadConfig(values.project);
     process.stdout.write(renderOrg(config.org, config.members) + '\n');
+    process.exit(0);
+  } catch (err) {
+    fail(err);
+  }
+}
+
+// The roster for another harness to load (src/roster.js): `--for claude` is Claude Code's
+// --agents JSON, `--for text` is routing text for the session's system prompt.
+if (positionals[0] === 'roster') {
+  if (values.for !== 'claude' && values.for !== 'text') {
+    process.stderr.write('agent-team: roster needs --for claude or --for text\n' + USAGE);
+    process.exit(2);
+  }
+  try {
+    const roster = loadRoster(values.project);
+    process.stdout.write(values.for === 'claude'
+      ? JSON.stringify(claudeAgents(roster)) + '\n'
+      : rosterText(roster) + '\n');
     process.exit(0);
   } catch (err) {
     fail(err);

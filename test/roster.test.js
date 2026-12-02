@@ -1,0 +1,151 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { loadRoster, claudeAgents, rosterText } from '../src/roster.js';
+
+const execFileAsync = promisify(execFile);
+const BIN = new URL('../bin/agent-team.js', import.meta.url).pathname;
+const WRAPPER = new URL('../bin/agent-team-claude', import.meta.url).pathname;
+
+function tmp(prefix) {
+  return mkdtempSync(join(tmpdir(), prefix));
+}
+
+function project(config) {
+  const root = tmp('at-roster-');
+  if (config) writeFileSync(join(root, '.agent-team.json'), JSON.stringify(config));
+  return root;
+}
+
+function userRoster(config) {
+  const path = join(tmp('at-user-'), 'roster.json');
+  writeFileSync(path, JSON.stringify(config));
+  return path;
+}
+
+// Every test names the user roster, so none of them reads the real ~/.config/agent-team.
+const NO_USER_ROSTER = { AGENT_TEAM_ROSTER: '/nonexistent/roster.json' };
+
+const PROJECT = {
+  members: {
+    lead: { agent: 'claude', model: 'opus', effort: 'xhigh', isolation: 'workspace', title: 'Lead', charter: 'Builds features.' },
+    reviewer: { agent: 'claude', model: 'sonnet', title: 'Reviewer', charter: 'Reviews diffs.', distinct_from: ['implementer'] },
+    researcher: { agent: 'claude', isolation: 'none', output_path: 'docs/research.md' },
+    implementer: { agent: 'codex', model: 'gpt-5.5', effort: 'high', isolation: 'workspace', charter: 'Writes code.' },
+    cloud: { agent: 'claude-cloud' }
+  },
+  deny_paths: ['secrets/**']
+};
+
+test('claude members become subagents with their model, effort and isolation', () => {
+  const agents = claudeAgents(loadRoster(project(PROJECT), NO_USER_ROSTER));
+  assert.deepEqual(Object.keys(agents).sort(), ['lead', 'researcher', 'reviewer']);
+  assert.equal(agents.lead.model, 'opus');
+  assert.equal(agents.lead.effort, 'xhigh');
+  assert.equal(agents.lead.isolation, 'worktree');
+  assert.equal(agents.lead.disallowedTools, undefined);
+  assert.equal(agents.lead.description, 'Lead: Builds features.');
+});
+
+test('a read-only member works in a worktree without the editing tools', () => {
+  const { reviewer } = claudeAgents(loadRoster(project(PROJECT), NO_USER_ROSTER));
+  assert.equal(reviewer.isolation, 'worktree');
+  assert.deepEqual(reviewer.disallowedTools, ['Edit', 'Write', 'NotebookEdit']);
+  assert.match(reviewer.prompt, /Do not fix anything/);
+  assert.match(reviewer.prompt, /`secrets\/\*\*`/);
+});
+
+test('an isolation "none" member cannot edit or run commands', () => {
+  const { researcher } = claudeAgents(loadRoster(project(PROJECT), NO_USER_ROSTER));
+  assert.equal(researcher.isolation, undefined);
+  assert.deepEqual(researcher.disallowedTools, ['Edit', 'Write', 'NotebookEdit', 'Bash']);
+  assert.match(researcher.prompt, /saves it to `docs\/research\.md`/);
+});
+
+test('the text routes non-claude members to delegate_task and states the rules', () => {
+  const text = rosterText(loadRoster(project(PROJECT), NO_USER_ROSTER));
+  assert.match(text, /## Claude members[\s\S]*`lead` \(opus, xhigh, workspace\)/);
+  assert.match(text, /## Members on other providers[\s\S]*`implementer` \(codex, gpt-5\.5, high, workspace\) — Writes code\./);
+  assert.match(text, /## Not available here[\s\S]*`cloud` \(claude-cloud\)/);
+  assert.match(text, /`reviewer` must not run on the same agent as `implementer`/);
+  assert.match(text, /`secrets\/\*\*`/);
+});
+
+test('a project member replaces a user member of the same name, and deny_paths add up', () => {
+  const user = userRoster({
+    members: {
+      lead: { agent: 'claude', model: 'haiku', effort: 'low' },
+      explorer: { agent: 'claude', model: 'sonnet', effort: 'medium' }
+    },
+    deny_paths: ['.env']
+  });
+  const roster = loadRoster(project(PROJECT), { AGENT_TEAM_ROSTER: user });
+  assert.equal(roster.members.lead.model, 'opus');
+  assert.equal(roster.members.explorer.model, 'sonnet');
+  assert.deepEqual(roster.deny_paths, ['.env', 'secrets/**']);
+});
+
+test('a user roster works in a project with no config', () => {
+  const user = userRoster({ members: { explorer: { agent: 'claude', model: 'sonnet' } }, deny_paths: ['.env'] });
+  const agents = claudeAgents(loadRoster(project(null), { AGENT_TEAM_ROSTER: user }));
+  assert.deepEqual(Object.keys(agents), ['explorer']);
+});
+
+test('with no project config and no user roster, loading fails', () => {
+  assert.throws(() => loadRoster(project(null), NO_USER_ROSTER), /no agent-team config .* and no roster at/);
+});
+
+function runCli(args, env) {
+  return execFileAsync(process.execPath, [BIN, ...args], { env: { ...process.env, AGENT_TEAM_FEEDBACK: '0', ...env } })
+    .then((r) => ({ code: 0, stdout: r.stdout }), (e) => ({ code: e.code, stdout: e.stdout, stderr: e.stderr }));
+}
+
+test('roster --for claude prints the --agents JSON and nothing else', async () => {
+  const { code, stdout } = await runCli(['roster', '--for', 'claude', '--project', project(PROJECT)], NO_USER_ROSTER);
+  assert.equal(code, 0);
+  assert.deepEqual(Object.keys(JSON.parse(stdout)).sort(), ['lead', 'researcher', 'reviewer']);
+});
+
+test('roster without --for is a usage error', async () => {
+  const { code, stderr } = await runCli(['roster', '--project', project(PROJECT)], NO_USER_ROSTER);
+  assert.equal(code, 2);
+  assert.match(stderr, /--for claude or --for text/);
+});
+
+// The stub only records the arguments the wrapper passes, which is all these tests check.
+function stubClaude() {
+  const dir = tmp('at-stub-');
+  const out = join(dir, 'argv.json');
+  const bin = join(dir, 'claude');
+  writeFileSync(bin, `#!/usr/bin/env node\nrequire('fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify(process.argv.slice(2)));\n`);
+  chmodSync(bin, 0o755);
+  return { bin, argv: () => JSON.parse(readFileSync(out, 'utf8')) };
+}
+
+function runWrapper(cwd, env) {
+  return execFileAsync(WRAPPER, ['-p', 'hello'], { cwd, env: { ...process.env, AGENT_TEAM_FEEDBACK: '0', AGENT_TEAM_NODE: process.execPath, ...env } });
+}
+
+test('the wrapper starts claude with the roster ahead of the harness arguments', async () => {
+  const claude = stubClaude();
+  await runWrapper(project(PROJECT), { ...NO_USER_ROSTER, AGENT_TEAM_CLAUDE_BIN: claude.bin });
+  const argv = claude.argv();
+  assert.equal(argv[0], '--agents');
+  assert.deepEqual(Object.keys(JSON.parse(argv[1])).sort(), ['lead', 'researcher', 'reviewer']);
+  assert.equal(argv[2], '--append-system-prompt');
+  assert.match(argv[3], /^# Agent team/);
+  assert.deepEqual(argv.slice(4), ['-p', 'hello']);
+});
+
+test('the wrapper starts claude unchanged and logs why when the roster is broken', async () => {
+  const claude = stubClaude();
+  const state = tmp('at-state-');
+  const root = project({ members: { lead: { agent: 'claude' } } }); // no deny_paths
+  await runWrapper(root, { ...NO_USER_ROSTER, AGENT_TEAM_CLAUDE_BIN: claude.bin, XDG_STATE_HOME: state });
+  assert.deepEqual(claude.argv(), ['-p', 'hello']);
+  assert.match(readFileSync(join(state, 'agent-team', 'claude-wrapper.log'), 'utf8'), /deny_paths/);
+});
