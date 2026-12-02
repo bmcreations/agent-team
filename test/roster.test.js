@@ -101,9 +101,15 @@ test('the text routes non-claude members to delegate_task and states the rules',
   assert.match(text, /`secrets\/\*\*`/);
 });
 
+test('the text has the session name the member in the subagent title T3 shows', () => {
+  const text = rosterText(loadRoster(project(PROJECT), NO_USER_ROSTER));
+  assert.match(text, /## Claude members\n\n[^\n]*start the `description` with the member name, as in `lead: <task>`/);
+  assert.match(text, /## Members on other providers\n\n[^\n]*card with `title`, so start it with the member name/);
+});
+
 test('a member on another provider gets the delegate_task call and a brief for its task', () => {
   const text = rosterText(loadRoster(project(PROJECT), NO_USER_ROSTER));
-  assert.match(text, /- Call: `target` `\{"providerInstanceId":"codex","model":"gpt-5\.5","options":\{"reasoningEffort":"high"\}\}`, `isolation` `worktree`/);
+  assert.match(text, /- Call: `title` `implementer: <task>`, `target` `\{"providerInstanceId":"codex","model":"gpt-5\.5","options":\{"reasoningEffort":"high"\}\}`, `isolation` `worktree`/);
   const brief = text.match(/- Brief: (.*)/)[1];
   assert.match(brief, /^You are implementer, a member of this project's agent team\. Writes code\. /);
   assert.match(brief, /commit it on your worktree's branch/);
