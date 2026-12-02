@@ -48,7 +48,14 @@ test('claude members become subagents with their model, effort and isolation', (
   assert.equal(agents.lead.effort, 'xhigh');
   assert.equal(agents.lead.isolation, 'worktree');
   assert.equal(agents.lead.disallowedTools, undefined);
-  assert.equal(agents.lead.description, 'Lead: Builds features.');
+  assert.match(agents.lead.description, /^Lead: Builds features\. /);
+});
+
+test('every subagent description says to call it without a model or effort', () => {
+  const agents = claudeAgents(loadRoster(project(PROJECT), NO_USER_ROSTER));
+  for (const def of Object.values(agents)) {
+    assert.match(def.description, /call it without `model` or `effort`/);
+  }
 });
 
 test('a read-only member works in a worktree without the editing tools', () => {
@@ -64,6 +71,17 @@ test('an isolation "none" member cannot edit or run commands', () => {
   assert.equal(researcher.isolation, undefined);
   assert.deepEqual(researcher.disallowedTools, ['Edit', 'Write', 'NotebookEdit', 'Bash']);
   assert.match(researcher.prompt, /saves it to `docs\/research\.md`/);
+  assert.match(researcher.prompt, /cannot list or search the repository/);
+});
+
+test('the text says what each isolation can see, only for isolations the roster uses', () => {
+  const text = rosterText(loadRoster(project(PROJECT), NO_USER_ROSTER));
+  assert.match(text, /isolation `none` cannot list or search files/);
+  assert.match(text, /does not see uncommitted or untracked files/);
+  const workspaceOnly = { members: { lead: PROJECT.members.lead }, deny_paths: PROJECT.deny_paths };
+  assert.doesNotMatch(rosterText(loadRoster(project(workspaceOnly), NO_USER_ROSTER)), /isolation `none`/);
+  const noneOnly = { members: { researcher: PROJECT.members.researcher }, deny_paths: PROJECT.deny_paths };
+  assert.doesNotMatch(rosterText(loadRoster(project(noneOnly), NO_USER_ROSTER)), /uncommitted/);
 });
 
 test('the text routes non-claude members to delegate_task and states the rules', () => {
@@ -113,7 +131,21 @@ test('roster --for claude prints the --agents JSON and nothing else', async () =
 test('roster without --for is a usage error', async () => {
   const { code, stderr } = await runCli(['roster', '--project', project(PROJECT)], NO_USER_ROSTER);
   assert.equal(code, 2);
-  assert.match(stderr, /--for claude or --for text/);
+  assert.match(stderr, /--for claude, text or hook/);
+});
+
+test('roster --for hook prints the text as SessionStart context', async () => {
+  const { code, stdout } = await runCli(['roster', '--for', 'hook', '--project', project(PROJECT)], NO_USER_ROSTER);
+  assert.equal(code, 0);
+  const out = JSON.parse(stdout);
+  assert.equal(out.hookSpecificOutput.hookEventName, 'SessionStart');
+  assert.match(out.hookSpecificOutput.additionalContext, /^# Agent team/);
+});
+
+test('roster --for hook prints nothing and succeeds when there is no roster', async () => {
+  const { code, stdout } = await runCli(['roster', '--for', 'hook', '--project', project(null)], NO_USER_ROSTER);
+  assert.equal(code, 0);
+  assert.equal(stdout, '');
 });
 
 // The stub only records the arguments the wrapper passes, which is all these tests check.

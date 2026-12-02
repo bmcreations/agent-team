@@ -7,10 +7,13 @@ dispatch.
 ```bash
 agent-team roster --for claude [--project <dir>]   # Claude Code --agents JSON
 agent-team roster --for text   [--project <dir>]   # routing text for the session's system prompt
+agent-team roster --for hook   [--project <dir>]   # the routing text as SessionStart hook output
 ```
 
-`bin/agent-team-claude` puts both on a `claude` command line. Point a harness's claude binary
-setting at it, and every session the harness starts gets the roster for its working directory.
+`bin/agent-team-claude` puts the first two on a `claude` command line. Point a harness's claude
+binary setting at it, and every session the harness starts gets the roster for its working
+directory. A harness built on the Agent SDK, T3 Code among them, replaces the routing text with
+its own, so it needs the hook as well (see [T3 Code](#t3-code)).
 
 ## Where the roster comes from
 
@@ -40,9 +43,16 @@ elsewhere if that provider is missing.
 | `persona`, `skill`, `deliverable`, `output_path` | the prompt | |
 | `isolation: "workspace"` | `isolation: "worktree"` | |
 | `isolation: "read-only"` | `isolation: "worktree"`, without Edit, Write and NotebookEdit | |
-| `isolation: "none"` | no worktree, without Edit, Write, NotebookEdit and Bash | |
+| `isolation: "none"` | no worktree, without Edit, Write, NotebookEdit and Bash | a line on what it can read |
 | `distinct_from` | | a rule |
 | `deny_paths` | a line in every prompt | a rule |
+
+### Model and effort
+
+A `model` or `effort` passed on the Agent call replaces the member's. Each subagent's
+description, and the routing text, tell the session to call members with neither, including
+where other instructions say to set both on every Agent call. Check a member's transcript under
+`~/.claude/projects/<project>/<session>/subagents/` to see the model and effort it ran on.
 
 A read-only member keeps Bash so it can run `git diff` and tests, and the worktree keeps
 anything those commands change out of the caller's checkout. Removing the editing tools alone
@@ -50,8 +60,13 @@ does not stop writes: a subagent without Write still wrote a file through Bash. 
 own `permissionMode: "dontAsk"` and a `Bash(git log:*)` entry in `tools` both failed to stop
 that write under a parent session that bypasses permissions.
 
-The worktree is cut from the last commit, so a read-only member does not see the caller's
-uncommitted changes.
+The worktree is cut from the last commit, so a read-only or workspace member does not see the
+caller's uncommitted or untracked files, as dispatch's clones did not. The routing text tells
+the session to put uncommitted work a member needs in its prompt.
+
+A member with `isolation: "none"` can read a file by its path and nothing more. Claude Code
+has no Glob or Grep tool, so it lists and searches through Bash, which this member does not
+have. Give a search member `read-only`.
 
 ### Not carried over
 
@@ -64,8 +79,25 @@ uncommitted changes.
 
 ## T3 Code
 
-Add a second Claude provider instance whose binary is the wrapper, in
-`~/.t3/userdata/settings.json`, and keep the default one as it is:
+T3 runs claude through the Agent SDK. The SDK's `initialize` request carries T3's own append
+to the system prompt, and that replaces the wrapper's `--append-system-prompt`. The subagents
+from `--agents` survive, because `initialize` sends none of its own. So the wrapper supplies the
+members, and a SessionStart hook supplies the routing text.
+
+Put the hook in a settings file, such as `~/.config/agent-team/t3-settings.json`:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "node /path/to/agent-team/bin/agent-team.js roster --for hook" }] }
+    ]
+  }
+}
+```
+
+Then add a second Claude provider instance in `~/.t3/userdata/settings.json` whose binary is
+the wrapper and whose launch arguments name that file. Keep the default instance as it is.
 
 ```json
 "providerInstances": {
@@ -73,19 +105,26 @@ Add a second Claude provider instance whose binary is the wrapper, in
     "driver": "claudeAgent",
     "displayName": "Claude (agent-team)",
     "enabled": true,
-    "config": { "binaryPath": "/path/to/agent-team/bin/agent-team-claude" }
+    "config": {
+      "binaryPath": "/path/to/agent-team/bin/agent-team-claude",
+      "launchArgs": "--settings=~/.config/agent-team/t3-settings.json"
+    }
   }
 }
 ```
 
-Threads started on that instance load the roster for their worktree. T3 passes its own
-`--settings`, `--model` and `--permission-mode`. The wrapper only adds `--agents` and
-`--append-system-prompt` ahead of them.
+T3 reads a `--settings` launch argument (a file path, or inline JSON starting with `{`) and
+merges it beneath its own settings, so the hook reaches claude. Threads started on that
+instance load the roster for their worktree, and the hook runs again when T3 resumes a thread.
+A roster changed while a thread is open reaches it on the next start or resume, and the thread
+keeps the earlier text as well.
 
 ## When the roster is not loaded
 
-The wrapper never stops claude from starting. If the roster cannot be read (no config, a
-config that fails validation, no `node`), it runs claude with the harness's arguments
-unchanged and appends the reason to `$XDG_STATE_HOME/agent-team/claude-wrapper.log`
-(`~/.local/state/agent-team/claude-wrapper.log` by default). `AGENT_TEAM_CLAUDE_BIN` and
-`AGENT_TEAM_NODE` choose the `claude` and `node` it runs.
+If the roster cannot be read (no config, a config that fails validation, no `node`), the
+wrapper runs claude with the harness's arguments unchanged and appends the reason to
+`$XDG_STATE_HOME/agent-team/claude-wrapper.log` (`~/.local/state/agent-team/claude-wrapper.log`
+by default). The hook prints nothing in that case. `AGENT_TEAM_CLAUDE_BIN` and
+`AGENT_TEAM_NODE` choose the `claude` and `node` the wrapper runs. It adds `~/.local/bin`,
+`/opt/homebrew/bin` and `/usr/local/bin` to `PATH` for a harness started without them. If
+claude is in none of those and not on `PATH`, nothing starts.

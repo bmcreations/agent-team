@@ -61,7 +61,7 @@ const { values, positionals, tokens } = parseArgs({
 const USAGE =
   'usage: agent-team --member <member> --task <text> [--project <dir>] [--timeout <sec>] [--expect-changes]\n' +
   '       agent-team org [--project <dir>]\n' +
-  '       agent-team roster --for claude|text [--project <dir>]\n' +
+  '       agent-team roster --for claude|text|hook [--project <dir>]\n' +
   '       agent-team report [--project <dir>] [--all] [--json]\n' +
   '       agent-team issues [--kind <kind>] [--json]\n' +
   '       agent-team feedback [--project <dir>] [--json]\n' +
@@ -101,10 +101,25 @@ if (positionals[0] === 'org') {
 }
 
 // The roster for another harness to load (src/roster.js): `--for claude` is Claude Code's
-// --agents JSON, `--for text` is routing text for the session's system prompt.
+// --agents JSON, `--for text` is routing text for the session's system prompt, and
+// `--for hook` is that text as a SessionStart hook's output. A harness that replaces the
+// CLI's appended prompt, as T3 does through the Agent SDK, still runs settings hooks.
 if (positionals[0] === 'roster') {
+  if (values.for === 'hook') {
+    // A hook runs in every session, roster or not, so a missing or broken roster prints
+    // nothing. The wrapper logs the reason when it fails on the same roster.
+    try {
+      const text = rosterText(loadRoster(values.project));
+      if (text) {
+        process.stdout.write(JSON.stringify({
+          hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: text }
+        }) + '\n');
+      }
+    } catch {}
+    process.exit(0);
+  }
   if (values.for !== 'claude' && values.for !== 'text') {
-    process.stderr.write('agent-team: roster needs --for claude or --for text\n' + USAGE);
+    process.stderr.write('agent-team: roster needs --for claude, text or hook\n' + USAGE);
     process.exit(2);
   }
   try {

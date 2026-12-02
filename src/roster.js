@@ -75,7 +75,10 @@ const ISOLATION_TEXT = {
   'read-only': 'You work in a throwaway git worktree of the last commit, so uncommitted changes in ' +
     'the caller\'s checkout are not there. You cannot edit files. You can run commands, and ' +
     'nothing they change reaches the caller\'s checkout.',
-  none: 'You can read the repository but not edit it or run commands.'
+  // Claude Code searches through Bash (there are no Glob or Grep tools), so without Bash a
+  // member can only read a file whose path it already has.
+  none: 'You can read a file when you know its path, but you cannot list or search the ' +
+    'repository, edit files or run commands. Work from the paths and content the caller gives you.'
 };
 
 function memberPrompt(name, m, denyPaths) {
@@ -98,8 +101,11 @@ export function claudeAgents({ members, deny_paths }) {
   const agents = {};
   for (const [name, m] of Object.entries(members)) {
     if (!isClaude(m)) continue;
+    // A model or effort passed on the Agent call replaces the definition's, and instructions
+    // elsewhere may tell the caller to always pass them, so the description says not to.
+    const what = [m.title, m.charter].filter(Boolean).join(': ') || `agent-team member ${name}`;
     const def = {
-      description: [m.title, m.charter].filter(Boolean).join(': ') || `agent-team member ${name}`,
+      description: `${what} Sets its own model and effort: call it without \`model\` or \`effort\`.`,
       prompt: memberPrompt(name, m, deny_paths)
     };
     if (m.model) def.model = m.model;
@@ -139,7 +145,15 @@ export function rosterText({ members, deny_paths }) {
   if (claude.length > 0) {
     out.push('## Claude members',
       'Run these with the Agent tool, `subagent_type` set to the member name. Their model and ' +
-      'effort are part of the definition: do not pass a model.',
+      'effort are part of the definition, and a `model` or `effort` on the call would replace ' +
+      'them, so pass neither, even where other instructions say to set both on every Agent call.' +
+      (claude.some(([, m]) => m.isolation === 'read-only' || m.isolation === 'workspace')
+        ? ' A `read-only` or `workspace` member starts in a new worktree of the last commit and does ' +
+          'not see uncommitted or untracked files, so put any uncommitted work it needs in the prompt.'
+        : '') +
+      (claude.some(([, m]) => m.isolation === 'none')
+        ? ' A member with isolation `none` cannot list or search files, so give it the paths it needs.'
+        : ''),
       claude.map(([n, m]) => memberLine(n, m, [m.model, m.effort, m.isolation])).join('\n'));
   }
   if (elsewhere.length > 0) {
